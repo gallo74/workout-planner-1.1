@@ -1,0 +1,2640 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+    <title>Workout Planner</title>
+
+    <!-- PWA: manifest e icona -->
+    <link rel="manifest" href="manifest.json">
+
+    <!-- PWA iOS (Safari) -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Workout Planner">
+    <link rel="apple-touch-icon" href="icon-192.png">
+
+    <!-- Colore tema browser Android -->
+    <meta name="theme-color" content="#2563eb">
+    <meta name="description" content="Crea e gestisci schede di allenamento per i tuoi clienti">
+
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+
+        html, body {
+            overscroll-behavior: none;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        /* Safe area per iPhone con notch */
+        body {
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: env(safe-area-inset-bottom);
+            padding-left: env(safe-area-inset-left);
+            padding-right: env(safe-area-inset-right);
+            background: #eff6ff;
+        }
+
+        /* Bottom nav sicura su iPhone */
+        .bottom-nav {
+            padding-bottom: calc(8px + env(safe-area-inset-bottom));
+        }
+
+        /* Input grandi per touch */
+        input, select, textarea {
+            font-size: 16px !important; /* evita zoom su iOS */
+            -webkit-appearance: none;
+        }
+
+        /* Bottoni touch-friendly */
+        button { touch-action: manipulation; }
+
+        /* Scroll fluido */
+        .scroll-area { -webkit-overflow-scrolling: touch; }
+
+        @media print {
+            body { margin: 0; padding: 0; }
+            .no-print { display: none !important; }
+        }
+
+        .loading-spinner {
+            border: 3px solid #e5e7eb;
+            border-top: 3px solid #2563eb;
+            border-radius: 50%;
+            width: 36px; height: 36px;
+            animation: spin 0.8s linear infinite;
+            margin: 0 auto;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Card esercizio animata */
+        .exercise-card { transition: box-shadow 0.15s; }
+        .exercise-card:active { box-shadow: 0 0 0 2px #2563eb33; }
+
+        /* Tab attiva con animazione */
+        .tab-btn { transition: background 0.15s, color 0.15s; }
+
+        /* Swipe hint per giorni */
+        .day-scroll { scroll-snap-type: x mandatory; }
+        .day-scroll > * { scroll-snap-align: start; }
+
+        /* Nasconde la barra DB su mobile */
+        @media (max-width: 640px) {
+            .db-status-bar { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Librerie PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+    <!-- JSZip per lettura ZIP libreria esercizi -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // ICONE (rimangono uguali)
+        const Plus = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M5 12h14"/><path d="M12 5v14"/>
+            </svg>
+        );
+
+        const Trash2 = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+                <line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>
+            </svg>
+        );
+
+        const Printer = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+                <path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/>
+                <rect x="6" y="14" width="12" height="8" rx="1"/>
+            </svg>
+        );
+
+        const Save = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>
+                <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>
+            </svg>
+        );
+
+        const FileText = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>
+                <path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>
+            </svg>
+        );
+
+        const Upload = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/>
+                <line x1="12" x2="12" y1="3" y2="15"/>
+            </svg>
+        );
+
+        const Download = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/>
+                <line x1="12" x2="12" y1="15" y2="3"/>
+            </svg>
+        );
+
+        const X = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+        );
+
+        const Edit = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+            </svg>
+        );
+
+        const Users = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+        );
+
+        const User = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+            </svg>
+        );
+
+        const Database = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/>
+            </svg>
+        );
+
+        const Copy = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+        );
+
+        const ArrowUp = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <polyline points="18 15 12 9 6 15"/>
+            </svg>
+        );
+
+        const ArrowDown = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <polyline points="6 9 12 15 18 9"/>
+            </svg>
+        );
+
+        const ChevronDown = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <polyline points="6 9 12 15 18 9"/>
+            </svg>
+        );
+
+        const Smartphone = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
+                <line x1="12" y1="18" x2="12.01" y2="18"/>
+            </svg>
+        );
+
+        const Search = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+            </svg>
+        );
+
+        const TrendingUp = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>
+            </svg>
+        );
+
+        const ChevronUp = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+                <polyline points="18 15 12 9 6 15"/>
+            </svg>
+        );
+
+        function WorkoutPlanner() {
+            const [activeTab, setActiveTab] = useState('workouts');
+            const [clients, setClients] = useState([]);
+            const [workouts, setWorkouts] = useState([]);
+            const [templates, setTemplates] = useState([]);
+            const [sessions, setSessions] = useState([]);
+            const [progressView, setProgressView] = useState('log'); // 'log' | 'chart'
+            const [selectedProgressWorkout, setSelectedProgressWorkout] = useState(null);
+            const [selectedProgressDay, setSelectedProgressDay] = useState(1);
+            const [selectedProgressClient, setSelectedProgressClient] = useState(null); // filtro cliente progressi
+            const [sessionDate, setSessionDate] = useState(new Date().toISOString().split('T')[0]);
+            const [sessionInputs, setSessionInputs] = useState({}); // { exId: { weight, reps } }
+            const [editingSessionId, setEditingSessionId] = useState(null);
+            const [editingSessionInputs, setEditingSessionInputs] = useState({});
+            const [editingSessionDate, setEditingSessionDate] = useState('');
+            const [currentWorkout, setCurrentWorkout] = useState({
+                workoutName: '',
+                clientName: '',
+                clientId: null,
+                startDate: new Date().toISOString().split('T')[0],
+                endDate: new Date().toISOString().split('T')[0],
+                goal: '',
+                days: { 1: [], 2: [], 3: [], 4: [], 5: [] }
+            });
+            const [selectedDay, setSelectedDay] = useState(1);
+            const [newExercise, setNewExercise] = useState({
+                name: '', sets: '', reps: '', time: '', timeUnit: 'sec',
+                weight: '', rest: '', notes: '', image: null
+            });
+            const [editingWorkoutId, setEditingWorkoutId] = useState(null);
+            const [newClientName, setNewClientName] = useState('');
+            const [searchClients, setSearchClients] = useState('');
+            const [searchWorkouts, setSearchWorkouts] = useState('');
+            const [expandedClients, setExpandedClients] = useState([]);
+            const [db, setDb] = useState(null);
+            const [isLoading, setIsLoading] = useState(true);
+
+            // ==================== LIBRERIA ESERCIZI ====================
+            const [exerciseLibrary, setExerciseLibrary] = useState({}); // { "Petto": [{name, image}], ... }
+            const [showLibrary, setShowLibrary] = useState(false);
+            const [libraryTab, setLibraryTab] = useState(null);
+            const [librarySearch, setLibrarySearch] = useState('');
+            const [libraryLoading, setLibraryLoading] = useState(false);
+
+            // ==================== INDEXEDDB FUNCTIONS ====================
+            
+            // Funzioni helper per IndexedDB
+            const dbRequest = (storeName, mode = 'readonly') => {
+                if (!db) throw new Error('Database non inizializzato');
+                const transaction = db.transaction([storeName], mode);
+                return transaction.objectStore(storeName);
+            };
+
+            const getAllFromStore = (storeName) => {
+                return new Promise((resolve, reject) => {
+                    const store = dbRequest(storeName);
+                    const request = store.getAll();
+                    
+                    request.onsuccess = () => resolve(request.result || []);
+                    request.onerror = () => reject(request.error);
+                });
+            };
+
+            const addToStore = (storeName, data) => {
+                return new Promise((resolve, reject) => {
+                    const store = dbRequest(storeName, 'readwrite');
+                    const request = store.add(data);
+                    
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+            };
+
+            const updateInStore = (storeName, data) => {
+                return new Promise((resolve, reject) => {
+                    const store = dbRequest(storeName, 'readwrite');
+                    const request = store.put(data);
+                    
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+            };
+
+            const deleteFromStore = (storeName, id) => {
+                return new Promise((resolve, reject) => {
+                    const store = dbRequest(storeName, 'readwrite');
+                    const request = store.delete(id);
+                    
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+            };
+
+            // Inizializza il database
+            useEffect(() => {
+                const initDB = async () => {
+                    return new Promise((resolve, reject) => {
+                        const request = indexedDB.open('WorkoutPlannerDB', 2);
+                        
+                        request.onerror = () => reject(request.error);
+                        request.onsuccess = () => resolve(request.result);
+                        
+                        request.onupgradeneeded = (event) => {
+                            const db = event.target.result;
+                            
+                            if (!db.objectStoreNames.contains('clients')) {
+                                db.createObjectStore('clients', { keyPath: 'id' });
+                            }
+                            if (!db.objectStoreNames.contains('workouts')) {
+                                db.createObjectStore('workouts', { keyPath: 'id' });
+                            }
+                            if (!db.objectStoreNames.contains('templates')) {
+                                db.createObjectStore('templates', { keyPath: 'id' });
+                            }
+                            if (!db.objectStoreNames.contains('sessions')) {
+                                db.createObjectStore('sessions', { keyPath: 'id' });
+                            }
+                        };
+                    });
+                };
+
+                const loadInitialData = async () => {
+                    try {
+                        const database = await initDB();
+                        setDb(database);
+                        
+                        // Prova a migrare da localStorage
+                        await migrateFromLocalStorage(database);
+                        
+                        // Carica i dati da IndexedDB
+                        await loadAllData(database);
+                        setIsLoading(false);
+                        
+                    } catch (error) {
+                        console.error('Errore inizializzazione DB:', error);
+                        // Fallback a localStorage
+                        loadFromLocalStorageFallback();
+                        setIsLoading(false);
+                    }
+                };
+
+                loadInitialData();
+            }, []);
+
+            // Migra i dati da localStorage a IndexedDB
+            const migrateFromLocalStorage = async (database) => {
+                const migrateStore = async (storeName) => {
+                    const data = localStorage.getItem(storeName);
+                    if (data) {
+                        try {
+                            const items = JSON.parse(data);
+                            for (const item of items) {
+                                try {
+                                    await updateInStore.call({ db: database }, storeName, item);
+                                } catch (error) {
+                                    console.error(`Errore migrazione item in ${storeName}:`, error);
+                                }
+                            }
+                            console.log(`Migrati ${items.length} ${storeName} da localStorage`);
+                            localStorage.removeItem(storeName); // Pulisci localStorage
+                        } catch (error) {
+                            console.error(`Errore parsing ${storeName}:`, error);
+                        }
+                    }
+                };
+
+                await Promise.all([
+                    migrateStore('clients'),
+                    migrateStore('workouts'),
+                    migrateStore('templates')
+                ]);
+            };
+
+            const loadAllData = async (database) => {
+                try {
+                    const [clientsData, workoutsData, templatesData, sessionsData] = await Promise.all([
+                        getAllFromStore.call({ db: database }, 'clients'),
+                        getAllFromStore.call({ db: database }, 'workouts'),
+                        getAllFromStore.call({ db: database }, 'templates'),
+                        getAllFromStore.call({ db: database }, 'sessions')
+                    ]);
+                    
+                    setClients(clientsData);
+                    setWorkouts(workoutsData);
+                    setTemplates(templatesData);
+                    setSessions(sessionsData);
+                    
+                } catch (error) {
+                    console.error('Errore caricamento dati:', error);
+                    throw error;
+                }
+            };
+
+            // Fallback a localStorage se IndexedDB fallisce
+            const loadFromLocalStorageFallback = () => {
+                console.log('Utilizzo localStorage come fallback');
+                const savedClients = localStorage.getItem('clients');
+                const savedWorkouts = localStorage.getItem('workouts');
+                const savedTemplates = localStorage.getItem('templates');
+                
+                if (savedClients) setClients(JSON.parse(savedClients));
+                if (savedWorkouts) setWorkouts(JSON.parse(savedWorkouts));
+                if (savedTemplates) setTemplates(JSON.parse(savedTemplates));
+            };
+
+            // Salva dati (usa IndexedDB quando disponibile, altrimenti localStorage)
+            const saveData = async (storeName, data, localState, setLocalState) => {
+                try {
+                    if (db) {
+                        // Usa IndexedDB
+                        await updateInStore(storeName, data);
+                    } else {
+                        // Fallback a localStorage
+                        const allData = [...localState.filter(item => item.id !== data.id), data];
+                        localStorage.setItem(storeName, JSON.stringify(allData));
+                    }
+                    // Aggiorna stato locale
+                    setLocalState(prev => [...prev.filter(item => item.id !== data.id), data]);
+                    return true;
+                } catch (error) {
+                    console.error(`Errore salvataggio ${storeName}:`, error);
+                    return false;
+                }
+            };
+
+            const deleteData = async (storeName, id, localState, setLocalState) => {
+                try {
+                    if (db) {
+                        await deleteFromStore(storeName, id);
+                    } else {
+                        const allData = localState.filter(item => item.id !== id);
+                        localStorage.setItem(storeName, JSON.stringify(allData));
+                    }
+                    setLocalState(prev => prev.filter(item => item.id !== id));
+                    return true;
+                } catch (error) {
+                    console.error(`Errore eliminazione ${storeName}:`, error);
+                    return false;
+                }
+            };
+
+            // ==================== APPLICATION FUNCTIONS ====================
+
+            const moveTemplateUp = (index) => {
+                if (index <= 0) return;
+                const newTemplates = [...templates];
+                [newTemplates[index - 1], newTemplates[index]] = [newTemplates[index], newTemplates[index - 1]];
+                setTemplates(newTemplates);
+                // Salva l'ordine aggiornato
+                newTemplates.forEach(template => {
+                    saveData('templates', template, templates, setTemplates);
+                });
+            };
+
+            const moveTemplateDown = (index) => {
+                if (index >= templates.length - 1) return;
+                const newTemplates = [...templates];
+                [newTemplates[index + 1], newTemplates[index]] = [newTemplates[index], newTemplates[index + 1]];
+                setTemplates(newTemplates);
+                // Salva l'ordine aggiornato
+                newTemplates.forEach(template => {
+                    saveData('templates', template, templates, setTemplates);
+                });
+            };
+
+            const moveExercise = (dayNum, index, direction) => {
+                const updated = {...currentWorkout};
+                const list = [...updated.days[dayNum]];
+
+                if (direction === 'up' && index > 0) {
+                    [list[index - 1], list[index]] = [list[index], list[index - 1]];
+                }
+
+                if (direction === 'down' && index < list.length - 1) {
+                    [list[index + 1], list[index]] = [list[index], list[index + 1]];
+                }
+
+                updated.days[dayNum] = list;
+                setCurrentWorkout(updated);
+            };
+
+            const addClient = async () => {
+                if (newClientName.trim()) {
+                    const newClient = {
+                        id: Date.now(),
+                        name: newClientName.trim(),
+                        createdAt: new Date().toISOString()
+                    };
+                    
+                    const success = await saveData('clients', newClient, clients, setClients);
+                    if (success) {
+                        setNewClientName('');
+                        alert('Cliente aggiunto!');
+                    } else {
+                        alert('Errore nel salvataggio del cliente');
+                    }
+                }
+            };
+
+            const deleteClient = async (id) => {
+                if (confirm('Eliminare questo cliente? Le sue schede rimarranno salvate.')) {
+                    const success = await deleteData('clients', id, clients, setClients);
+                    if (!success) {
+                        alert('Errore nell\'eliminazione del cliente');
+                    }
+                }
+            };
+
+            const toggleClientExpand = (clientId) => {
+                if (expandedClients.includes(clientId)) {
+                    setExpandedClients(expandedClients.filter(id => id !== clientId));
+                } else {
+                    setExpandedClients([...expandedClients, clientId]);
+                }
+            };
+
+            const getClientWorkouts = (clientId) => {
+                return workouts.filter(w => w.clientId === clientId);
+            };
+
+            const handleImageUpload = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    // Controlla dimensione file (max 2MB)
+                    if (file.size > 2 * 1024 * 1024) {
+                        alert('L\'immagine è troppo grande! Massimo 2MB consentiti.');
+                        return;
+                    }
+
+                    const fileName = file.name.replace(/\.[^/.]+$/, "");
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        const img = new Image();
+                        img.onload = () => {
+                            const canvas = document.createElement('canvas');
+                            const targetSize = 200; // Ridotto per risparmiare spazio
+                            let width = img.width;
+                            let height = img.height;
+                            if (width > height) {
+                                if (width > targetSize) {
+                                    height = (height * targetSize) / width;
+                                    width = targetSize;
+                                }
+                            } else {
+                                if (height > targetSize) {
+                                    width = (width * targetSize) / height;
+                                    height = targetSize;
+                                }
+                            }
+                            canvas.width = width;
+                            canvas.height = height;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, width, height);
+                            setNewExercise({...newExercise, name: fileName, image: canvas.toDataURL('image/jpeg', 0.7)});
+                        };
+                        img.src = reader.result;
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const removeImage = () => {
+                setNewExercise({...newExercise, image: null});
+            };
+
+            // ==================== CARICA LIBRERIA DA ZIP ====================
+            const loadLibraryFromZip = async (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                setLibraryLoading(true);
+                try {
+                    const zip = await JSZip.loadAsync(file);
+                    const library = {};
+                    const imagePromises = [];
+
+                    zip.forEach((relativePath, zipEntry) => {
+                        if (zipEntry.dir) return;
+                        if (relativePath.includes('__MACOSX') || relativePath.startsWith('.')) return;
+
+                        const parts = relativePath.split('/').filter(p => p && !p.startsWith('.'));
+                        if (parts.length < 2) return;
+
+                        const group = parts[parts.length - 2];
+                        const fileName = parts[parts.length - 1];
+                        const ext = fileName.split('.').pop().toLowerCase();
+                        if (!['jpg','jpeg','png','gif','webp'].includes(ext)) return;
+
+                        const exerciseName = fileName
+                            .replace(/\.[^/.]+$/, '')
+                            .replace(/[-_]/g, ' ')
+                            .replace(/\b\w/g, c => c.toUpperCase());
+
+                        const promise = zipEntry.async('base64').then(base64 => {
+                            const mimeType = ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+                            const dataUrl = `data:${mimeType};base64,${base64}`;
+                            return new Promise(resolve => {
+                                const img = new Image();
+                                img.onload = () => {
+                                    const canvas = document.createElement('canvas');
+                                    const maxSize = 300;
+                                    let w = img.width, h = img.height;
+                                    if (w > h) { if (w > maxSize) { h = h * maxSize / w; w = maxSize; } }
+                                    else       { if (h > maxSize) { w = w * maxSize / h; h = maxSize; } }
+                                    canvas.width = w; canvas.height = h;
+                                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                                    const compressed = canvas.toDataURL('image/jpeg', 0.75);
+                                    if (!library[group]) library[group] = [];
+                                    library[group].push({ name: exerciseName, image: compressed });
+                                    resolve();
+                                };
+                                img.onerror = () => {
+                                    if (!library[group]) library[group] = [];
+                                    library[group].push({ name: exerciseName, image: dataUrl });
+                                    resolve();
+                                };
+                                img.src = dataUrl;
+                            });
+                        });
+                        imagePromises.push(promise);
+                    });
+
+                    await Promise.all(imagePromises);
+
+                    const sorted = {};
+                    Object.keys(library).sort().forEach(g => {
+                        sorted[g] = library[g].sort((a,b) => a.name.localeCompare(b.name));
+                    });
+
+                    setExerciseLibrary(sorted);
+                    const groups = Object.keys(sorted);
+                    if (groups.length > 0) setLibraryTab(groups[0]);
+                    setShowLibrary(true);
+                    const totalEx = Object.values(sorted).reduce((t,v)=>t+v.length,0);
+                    alert('Libreria caricata! ' + groups.length + ' gruppi muscolari, ' + totalEx + ' esercizi totali.');
+                } catch (err) {
+                    alert('Errore nel caricamento del ZIP: ' + err.message);
+                    console.error(err);
+                } finally {
+                    setLibraryLoading(false);
+                    e.target.value = '';
+                }
+            };
+
+            const addExerciseFromLibrary = (exercise) => {
+                const exerciseToAdd = {
+                    id: Date.now(),
+                    name: exercise.name,
+                    image: exercise.image,
+                    sets: newExercise.sets || '',
+                    reps: newExercise.reps || '',
+                    time: '',
+                    timeUnit: 'sec',
+                    weight: '',
+                    rest: newExercise.rest || '',
+                    notes: ''
+                };
+                setCurrentWorkout({
+                    ...currentWorkout,
+                    days: {
+                        ...currentWorkout.days,
+                        [selectedDay]: [...currentWorkout.days[selectedDay], exerciseToAdd]
+                    }
+                });
+            };
+
+            const addExercise = () => {
+                if (newExercise.name) {
+                    const exerciseToAdd = { ...newExercise, id: Date.now() };
+                    setCurrentWorkout({
+                        ...currentWorkout,
+                        days: {
+                            ...currentWorkout.days,
+                            [selectedDay]: [...currentWorkout.days[selectedDay], exerciseToAdd]
+                        }
+                    });
+                    setNewExercise({ 
+                        name: '', sets: newExercise.sets, reps: newExercise.reps, 
+                        time: newExercise.time, timeUnit: newExercise.timeUnit, 
+                        weight: '', rest: newExercise.rest, notes: '', image: null 
+                    });
+                }
+            };
+
+            const removeExercise = (dayNum, id) => {
+                setCurrentWorkout({
+                    ...currentWorkout,
+                    days: {
+                        ...currentWorkout.days,
+                        [dayNum]: currentWorkout.days[dayNum].filter(ex => ex.id !== id)
+                    }
+                });
+            };
+
+            const getTotalExercises = () => {
+                return Object.values(currentWorkout.days).reduce((total, dayExercises) => total + dayExercises.length, 0);
+            };
+
+            const saveWorkout = async () => {
+                if (currentWorkout.workoutName && currentWorkout.clientName && getTotalExercises() > 0) {
+                    let workoutToSave = { 
+                        ...currentWorkout, 
+                        id: editingWorkoutId || Date.now(),
+                        updatedAt: new Date().toISOString()
+                    };
+
+                    const success = await saveData('workouts', workoutToSave, workouts, setWorkouts);
+                    if (success) {
+                        if (editingWorkoutId) {
+                            setEditingWorkoutId(null);
+                            alert('Scheda aggiornata!');
+                        } else {
+                            alert('Scheda salvata!');
+                        }
+                        
+                        setCurrentWorkout({
+                            workoutName: '',
+                            clientName: '', 
+                            clientId: null,
+                            startDate: new Date().toISOString().split('T')[0],
+                            endDate: new Date().toISOString().split('T')[0],
+                            goal: '', 
+                            days: { 1: [], 2: [], 3: [], 4: [], 5: [] }
+                        });
+                        setSelectedDay(1);
+                    } else {
+                        alert('Errore nel salvataggio della scheda');
+                    }
+                } else {
+                    alert('Inserisci il nome della scheda, il nome del cliente e almeno un esercizio');
+                }
+            };
+
+            const saveAsTemplate = async () => {
+                if (currentWorkout.workoutName && getTotalExercises() > 0) {
+                    const template = {
+                        id: Date.now(),
+                        workoutName: currentWorkout.workoutName,
+                        goal: currentWorkout.goal,
+                        days: JSON.parse(JSON.stringify(currentWorkout.days)),
+                        createdAt: new Date().toISOString()
+                    };
+                    
+                    const success = await saveData('templates', template, templates, setTemplates);
+                    if (success) {
+                        alert('Template salvato! Puoi riutilizzarlo per altri clienti.');
+                    } else {
+                        alert('Errore nel salvataggio del template');
+                    }
+                } else {
+                    alert('Inserisci il nome della scheda e almeno un esercizio');
+                }
+            };
+
+            const loadTemplate = (template) => {
+                setCurrentWorkout({
+                    ...currentWorkout,
+                    workoutName: template.workoutName,
+                    goal: template.goal,
+                    days: JSON.parse(JSON.stringify(template.days))
+                });
+                setSelectedDay(1);
+                alert('Template caricato! Ora seleziona un cliente e salva.');
+            };
+
+            const deleteTemplate = async (id) => {
+                if (confirm('Eliminare questo template?')) {
+                    const success = await deleteData('templates', id, templates, setTemplates);
+                    if (!success) {
+                        alert('Errore nell\'eliminazione del template');
+                    }
+                }
+            };
+
+            const editWorkout = (workout) => {
+                setCurrentWorkout({
+                    workoutName: workout.workoutName,
+                    clientName: workout.clientName,
+                    clientId: workout.clientId,
+                    startDate: workout.startDate || workout.date || new Date().toISOString().split('T')[0],
+                    endDate: workout.endDate || workout.date || new Date().toISOString().split('T')[0],
+                    goal: workout.goal,
+                    days: JSON.parse(JSON.stringify(workout.days))
+                });
+                setEditingWorkoutId(workout.id);
+                setSelectedDay(1);
+                setActiveTab('workouts');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
+
+            const deleteWorkout = async (id) => {
+                if (confirm('Sei sicuro di voler eliminare questa scheda?')) {
+                    const success = await deleteData('workouts', id, workouts, setWorkouts);
+                    if (success) {
+                        if (editingWorkoutId === id) {
+                            setEditingWorkoutId(null);
+                            setCurrentWorkout({
+                                workoutName: '',
+                                clientName: '', clientId: null,
+                                startDate: new Date().toISOString().split('T')[0],
+                                endDate: new Date().toISOString().split('T')[0],
+                                goal: '', days: { 1: [], 2: [], 3: [], 4: [], 5: [] }
+                            });
+                        }
+                    } else {
+                        alert('Errore nell\'eliminazione della scheda');
+                    }
+                }
+            };
+
+            const cancelEdit = () => {
+                setEditingWorkoutId(null);
+                setCurrentWorkout({
+                    workoutName: '',
+                    clientName: '', 
+                    clientId: null,
+                    startDate: new Date().toISOString().split('T')[0],
+                    endDate: new Date().toISOString().split('T')[0],
+                    goal: '', 
+                    days: { 1: [], 2: [], 3: [], 4: [], 5: [] }
+                });
+                setSelectedDay(1);
+            };
+
+            const selectClientForWorkout = (client) => {
+                setCurrentWorkout({
+                    ...currentWorkout,
+                    clientName: client.name,
+                    clientId: client.id
+                });
+            };
+
+            const exportData = () => {
+                const data = { clients, workouts, templates, sessions };
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `backup_schede_${new Date().toISOString().split('T')[0]}.json`;
+                a.click();
+            };
+
+            const importData = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = async (event) => {
+                        try {
+                            const data = JSON.parse(event.target.result);
+                            if (data.clients) for (const c of data.clients) await saveData('clients', c, clients, setClients);
+                            if (data.workouts) for (const w of data.workouts) await saveData('workouts', w, workouts, setWorkouts);
+                            if (data.templates) for (const t of data.templates) await saveData('templates', t, templates, setTemplates);
+                            if (data.sessions) for (const s of data.sessions) await saveData('sessions', s, sessions, setSessions);
+                            alert('Dati importati con successo!');
+                        } catch (error) {
+                            alert('Errore durante importazione dei dati: ' + error.message);
+                        }
+                    };
+                    reader.readAsText(file);
+                }
+            };
+
+            const generatePDF = (workout) => {
+                try {
+                    // Verifica che jsPDF sia caricato
+                    if (!window.jspdf) {
+                        alert('Errore: Libreria PDF non caricata. Ricarica la pagina.');
+                        console.error('jsPDF non trovato');
+                        return;
+                    }
+
+                    const { jsPDF } = window.jspdf;
+                    const doc = new jsPDF({
+                        orientation: 'portrait',
+                        unit: 'mm',
+                        format: 'a4'
+                    });
+
+                    const pageWidth = doc.internal.pageSize.getWidth();
+                    const pageHeight = doc.internal.pageSize.getHeight();
+                    const margin = 15;
+                    const contentWidth = pageWidth - (margin * 2);
+                    let yPos = margin;
+
+                    // COLORI BRAND
+                    const primaryColor = [41, 128, 185]; // Blu professionale
+                    const secondaryColor = [52, 152, 219]; // Blu chiaro
+                    const accentColor = [46, 204, 113]; // Verde
+                    const textDark = [44, 62, 80];
+                    const textLight = [127, 140, 141];
+                    const backgroundGray = [236, 240, 241];
+
+                    // HEADER PRINCIPALE - Design migliorato
+                    doc.setFillColor(...primaryColor);
+                    doc.rect(0, 0, pageWidth, 45, 'F');
+                    
+                    doc.setTextColor(255, 255, 255);
+                    doc.setFontSize(24);
+                    doc.setFont('helvetica', 'bold');
+                    doc.text(workout.workoutName.toUpperCase(), margin, 20);
+                    
+                    doc.setFontSize(11);
+                    doc.setFont('helvetica', 'normal');
+                    doc.text(`Cliente: ${workout.clientName || 'Non specificato'}`, margin, 30);
+                    doc.text(`Data: ${new Date().toLocaleDateString('it-IT')}`, margin, 37);
+
+                    // Info aggiuntive sulla destra
+                    if (workout.goal) {
+                        doc.setFontSize(9);
+                        const rightX = pageWidth - margin;
+                        doc.text(`Obiettivo: ${workout.goal}`, rightX, 30, { align: 'right' });
+                    }
+
+                    yPos = 55;
+
+                    // LEGENDA - Design migliorato
+                    doc.setFillColor(...backgroundGray);
+                    doc.roundedRect(margin, yPos, contentWidth, 20, 2, 2, 'F');
+                    
+                    doc.setTextColor(...textDark);
+                    doc.setFontSize(8);
+                    doc.setFont('helvetica', 'bold');
+                    doc.text('LEGENDA:', margin + 3, yPos + 6);
+                    
+                    doc.setFont('helvetica', 'normal');
+                    const legendText = 'Serie × Ripetizioni | Recupero | Note aggiuntive';
+                    doc.text(legendText, margin + 3, yPos + 12);
+                    doc.text('Tempo = Durata esercizio | Peso = Carico utilizzato', margin + 3, yPos + 17);
+
+                    yPos += 28;
+
+                    // GIORNI DI ALLENAMENTO
+                    for (let day = 1; day <= 5; day++) {
+                        const exercises = workout.days[day] || [];
+                        if (exercises.length === 0) continue;
+
+                        // Check se serve nuova pagina
+                        if (yPos > pageHeight - 40) {
+                            doc.addPage();
+                            yPos = margin;
+                        }
+
+                        // HEADER GIORNO - Design migliorato
+                        doc.setFillColor(...accentColor);
+                        doc.roundedRect(margin, yPos, contentWidth, 12, 2, 2, 'F');
+                        
+                        doc.setTextColor(255, 255, 255);
+                        doc.setFontSize(13);
+                        doc.setFont('helvetica', 'bold');
+                        doc.text(`GIORNO ${day}`, margin + 4, yPos + 8);
+                        
+                        doc.setFontSize(10);
+                        doc.setFont('helvetica', 'normal');
+                        doc.text(`${exercises.length} esercizi`, pageWidth - margin - 4, yPos + 8, { align: 'right' });
+
+                        yPos += 17;
+
+                        // TABELLA ESERCIZI CON IMMAGINI - Design completamente rivisto
+                        const tableData = exercises.map((ex, idx) => {
+                            // Costruisci la colonna Serie × Rep / Tempo
+                            let seriesRepTime = '';
+                            if (ex.sets && ex.reps) {
+                                // Se ci sono sia serie che ripetizioni
+                                seriesRepTime = `${ex.sets}×${ex.reps}`;
+                            } else if (ex.sets && ex.time) {
+                                // Se ci sono serie e tempo (senza ripetizioni)
+                                const timeUnit = ex.timeUnit === 'min' ? 'min.' : 'sec.';
+                                seriesRepTime = `${ex.sets}×${ex.time}${timeUnit}`;
+                            } else if (ex.time) {
+                                // Solo tempo senza serie
+                                const timeUnit = ex.timeUnit === 'min' ? 'min.' : 'sec.';
+                                seriesRepTime = `${ex.time}${timeUnit}`;
+                            } else if (ex.sets) {
+                                // Solo serie senza altro
+                                seriesRepTime = `${ex.sets}×`;
+                            } else {
+                                seriesRepTime = '-';
+                            }
+                            
+                            const mainInfo = [
+                                `${idx + 1}.`,
+                                ex.image ? '' : (ex.name || 'Esercizio'), // Nome vuoto se c'è immagine (lo disegniamo dopo)
+                                seriesRepTime,
+                                ex.rest || '-',
+                            ];
+                            
+                            // Compila note dettagliate
+                            const notesParts = [];
+                            if (ex.weight) notesParts.push(`Peso: ${ex.weight}`);
+                            // Non aggiungiamo più il tempo nelle note se già mostrato nella colonna serie
+                            if (ex.notes) notesParts.push(ex.notes);
+                            
+                            mainInfo.push(notesParts.join(' | ') || '-');
+                            return mainInfo;
+                        });
+
+                        doc.autoTable({
+                            startY: yPos,
+                            head: [['#', 'ESERCIZIO', 'SERIE × REP / TEMPO', 'RECUP.', 'NOTE / DETTAGLI']],
+                            body: tableData,
+                            theme: 'grid',
+                            showHead: 'firstPage', // Mostra l'header solo sulla prima pagina della tabella
+                            headStyles: {
+                                fillColor: primaryColor,
+                                textColor: [255, 255, 255],
+                                fontSize: 9,
+                                fontStyle: 'bold',
+                                halign: 'left',
+                                cellPadding: 3,
+                            },
+                            bodyStyles: {
+                                fontSize: 8,
+                                cellPadding: 3,
+                                textColor: textDark,
+                                minCellHeight: 22, // Altezza maggiore per contenere l'immagine
+                            },
+                            columnStyles: {
+                                0: { cellWidth: 8, halign: 'center', fontStyle: 'bold', valign: 'middle' },
+                                1: { cellWidth: 55, fontStyle: 'bold', valign: 'middle' },
+                                2: { cellWidth: 30, halign: 'center', valign: 'middle' },
+                                3: { cellWidth: 22, halign: 'center', valign: 'middle' },
+                                4: { cellWidth: 'auto', fontSize: 7, textColor: textLight, valign: 'middle' },
+                            },
+                            alternateRowStyles: {
+                                fillColor: [250, 250, 250],
+                            },
+                            margin: { left: margin, right: margin },
+                            didDrawCell: function(data) {
+                                // Aggiungi immagine nella colonna ESERCIZIO se presente
+                                if (data.column.index === 1 && data.section === 'body') {
+                                    const exercise = exercises[data.row.index];
+                                    if (exercise && exercise.image) {
+                                        try {
+                                            const imgSize = 18; // Dimensione immagine in mm
+                                            const padding = 2;
+                                            const imgX = data.cell.x + padding;
+                                            const imgY = data.cell.y + (data.cell.height - imgSize) / 2;
+                                            
+                                            // Determina il formato dell'immagine dal data URL
+                                            let imgFormat = 'JPEG';
+                                            if (exercise.image.startsWith('data:image/png')) {
+                                                imgFormat = 'PNG';
+                                            } else if (exercise.image.startsWith('data:image/jpg') || exercise.image.startsWith('data:image/jpeg')) {
+                                                imgFormat = 'JPEG';
+                                            }
+                                            
+                                            // Crea un'immagine temporanea per ottenere le dimensioni reali
+                                            const img = new Image();
+                                            img.src = exercise.image;
+                                            
+                                            // Calcola le proporzioni per non distorcere l'immagine
+                                            let finalWidth = imgSize;
+                                            let finalHeight = imgSize;
+                                            
+                                            if (img.width && img.height) {
+                                                const aspectRatio = img.width / img.height;
+                                                if (aspectRatio > 1) {
+                                                    // Immagine orizzontale
+                                                    finalHeight = imgSize / aspectRatio;
+                                                } else {
+                                                    // Immagine verticale
+                                                    finalWidth = imgSize * aspectRatio;
+                                                }
+                                            }
+                                            
+                                            // Centra l'immagine nella cella
+                                            const imgXCentered = imgX + (imgSize - finalWidth) / 2;
+                                            const imgYCentered = imgY + (imgSize - finalHeight) / 2;
+                                            
+                                            // Aggiungi immagine con proporzioni corrette
+                                            doc.addImage(
+                                                exercise.image, 
+                                                imgFormat, 
+                                                imgXCentered, 
+                                                imgYCentered, 
+                                                finalWidth, 
+                                                finalHeight,
+                                                undefined,
+                                                'FAST' // Compressione veloce
+                                            );
+                                            
+                                            // Disegna il testo del nome esercizio a destra dell'immagine
+                                            const textX = imgX + imgSize + 3;
+                                            const availableWidth = data.cell.width - imgSize - padding - 5;
+                                            
+                                            doc.setFontSize(8);
+                                            doc.setFont('helvetica', 'bold');
+                                            doc.setTextColor(...textDark);
+                                            
+                                            // Wrappa il testo se troppo lungo
+                                            const wrappedText = doc.splitTextToSize(exercise.name || 'Esercizio', availableWidth);
+                                            
+                                            // Centra verticalmente il testo
+                                            const lineHeight = 3.5;
+                                            const textHeight = wrappedText.length * lineHeight;
+                                            const textStartY = data.cell.y + (data.cell.height - textHeight) / 2 + 3;
+                                            
+                                            doc.text(wrappedText, textX, textStartY);
+                                        } catch (error) {
+                                            console.error('Errore nell\'aggiunta dell\'immagine:', error);
+                                            // Se fallisce l'immagine, disegna solo il testo
+                                            doc.setFontSize(8);
+                                            doc.setFont('helvetica', 'bold');
+                                            doc.setTextColor(...textDark);
+                                            doc.text(exercise.name || 'Esercizio', data.cell.x + 3, data.cell.y + data.cell.height / 2 + 2);
+                                        }
+                                    }
+                                }
+                            },
+                            didDrawPage: (data) => {
+                                yPos = data.cursor.y;
+                            },
+                        });
+
+                        yPos = doc.lastAutoTable.finalY + 12;
+                    }
+
+                    // NOTE FINALI - Design migliorato
+                    if (workout.goal) {
+                        if (yPos > pageHeight - 50) {
+                            doc.addPage();
+                            yPos = margin;
+                        }
+
+                        doc.setFillColor(...backgroundGray);
+                        doc.roundedRect(margin, yPos, contentWidth, 8, 2, 2, 'F');
+                        
+                        doc.setTextColor(...textDark);
+                        doc.setFontSize(10);
+                        doc.setFont('helvetica', 'bold');
+                        doc.text('OBIETTIVO', margin + 3, yPos + 5.5);
+                        
+                        yPos += 12;
+                        
+                        // Calcola altezza del testo per il box
+                        const splitGoal = doc.splitTextToSize(workout.goal, contentWidth - 6);
+                        const textHeight = splitGoal.length * 4 + 6; // 4mm per riga + padding
+                        
+                        doc.setFillColor(255, 255, 255);
+                        doc.setDrawColor(...textLight);
+                        doc.roundedRect(margin, yPos, contentWidth, textHeight, 2, 2, 'FD');
+                        
+                        doc.setFontSize(9);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setTextColor(...textDark);
+                        doc.text(splitGoal, margin + 3, yPos + 5);
+                    }
+
+                    // Salva PDF
+                    const fileName = `${workout.workoutName.replace(/[^a-z0-9]/gi, '_')}_${workout.clientName?.replace(/[^a-z0-9]/gi, '_') || 'workout'}.pdf`;
+                    doc.save(fileName);
+                    
+                    console.log('PDF generato con successo:', fileName);
+                } catch (error) {
+                    console.error('Errore nella generazione del PDF:', error);
+                    alert('Errore nella generazione del PDF: ' + error.message);
+                }
+            };
+
+            const generateMobilePDF = (workout) => {
+                try {
+                    if (!window.jspdf) {
+                        alert('Errore: Libreria PDF non caricata. Ricarica la pagina.');
+                        return;
+                    }
+
+                    const { jsPDF } = window.jspdf;
+                    // Formato smartphone: larghezza 90mm (come uno schermo ~4.5"), altezza auto
+                    const doc = new jsPDF({
+                        orientation: 'portrait',
+                        unit: 'mm',
+                        format: [90, 160] // pagina iniziale, verrà estesa
+                    });
+
+                    const pageWidth = 90;
+                    const margin = 4;
+                    const contentWidth = pageWidth - (margin * 2);
+                    let yPos = margin;
+
+                    const primaryColor = [41, 128, 185];
+                    const accentColor = [46, 204, 113];
+                    const textDark = [44, 62, 80];
+                    const textLight = [127, 140, 141];
+                    const backgroundGray = [236, 240, 241];
+
+                    // Funzione helper: aggiunge pagina se necessario
+                    const checkPage = (needed) => {
+                        const pageHeight = doc.internal.pageSize.getHeight();
+                        if (yPos + needed > pageHeight - margin) {
+                            doc.addPage([90, 200]);
+                            yPos = margin;
+                        }
+                    };
+
+                    // HEADER — altezza dinamica, niente emoji
+                    doc.setFontSize(11);
+                    doc.setFont('helvetica', 'bold');
+                    const titleLines = doc.splitTextToSize(workout.workoutName.toUpperCase(), contentWidth);
+                    doc.setFontSize(7.5);
+                    doc.setFont('helvetica', 'normal');
+                    const goalLines = workout.goal ? doc.splitTextToSize(`Obiettivo: ${workout.goal}`, contentWidth) : [];
+                    const headerHeight = 8 + titleLines.length * 6 + 5 + 5 + (goalLines.length > 0 ? goalLines.length * 4 + 2 : 0) + 4;
+
+                    doc.setFillColor(...primaryColor);
+                    doc.rect(0, 0, pageWidth, headerHeight, 'F');
+
+                    doc.setTextColor(255, 255, 255);
+                    let hY = 10;
+
+                    doc.setFontSize(11);
+                    doc.setFont('helvetica', 'bold');
+                    doc.text(titleLines, margin, hY);
+                    hY += titleLines.length * 6 + 2;
+
+                    doc.setFontSize(7.5);
+                    doc.setFont('helvetica', 'normal');
+                    doc.text(`Cliente: ${workout.clientName || 'Non specificato'}`, margin, hY);
+                    hY += 5;
+                    doc.text(`Data: ${new Date().toLocaleDateString('it-IT')}`, margin, hY);
+                    hY += 5;
+
+                    if (goalLines.length > 0) {
+                        doc.text(goalLines, margin, hY);
+                        hY += goalLines.length * 4 + 2;
+                    }
+
+                    yPos = headerHeight + 4;
+
+                    // GIORNI
+                    for (let day = 1; day <= 5; day++) {
+                        const exercises = workout.days[day] || [];
+                        if (exercises.length === 0) continue;
+
+                        checkPage(18);
+
+                        // Header giorno
+                        doc.setFillColor(...accentColor);
+                        doc.roundedRect(margin, yPos, contentWidth, 8, 1, 1, 'F');
+                        doc.setTextColor(255, 255, 255);
+                        doc.setFontSize(8);
+                        doc.setFont('helvetica', 'bold');
+                        doc.text(`GIORNO ${day}  —  ${exercises.length} esercizi`, margin + 2, yPos + 5.5);
+                        yPos += 11;
+
+                        // Esercizi come card verticali
+                        exercises.forEach((ex, idx) => {
+                            const hasImage = !!ex.image;
+                            const imgSize = 16; // mm, zona riservata immagine a destra
+                            const textStartX = margin + 9; // dopo pallino numero
+                            // Larghezza testo: sempre limitata alla colonna sinistra se c'è immagine
+                            const textMaxWidth = hasImage
+                                ? contentWidth - 9 - imgSize - 5
+                                : contentWidth - 10;
+
+                            // --- PRE-CALCOLO di tutti i blocchi di testo con la larghezza finale ---
+                            doc.setFontSize(7.5);
+                            doc.setFont('helvetica', 'bold');
+                            const nameL = doc.splitTextToSize(ex.name || 'Esercizio', textMaxWidth);
+
+                            let badgeStr = '';
+                            let badgeParts = [];
+                            if (ex.sets && ex.reps) badgeParts.push(`${ex.sets}x${ex.reps}`);
+                            else if (ex.sets && ex.time) { const u = ex.timeUnit==='min'?'min':'s'; badgeParts.push(`${ex.sets}x${ex.time}${u}`); }
+                            else if (ex.time) { const u = ex.timeUnit==='min'?'min':'s'; badgeParts.push(`${ex.time}${u}`); }
+                            else if (ex.sets) badgeParts.push(`${ex.sets}x`);
+                            if (ex.rest) badgeParts.push(`Rec: ${ex.rest}`);
+                            if (ex.weight) badgeParts.push(`Peso: ${ex.weight}`);
+                            badgeStr = badgeParts.join(' | ');
+                            doc.setFontSize(6.5);
+                            doc.setFont('helvetica', 'normal');
+                            const badgeL = badgeStr ? doc.splitTextToSize(badgeStr, textMaxWidth) : [];
+
+                            doc.setFontSize(6);
+                            doc.setFont('helvetica', 'italic');
+                            const notesL = ex.notes ? doc.splitTextToSize(`Note: ${ex.notes}`, textMaxWidth) : [];
+
+
+                            // Altezza testo totale (righe × interlinea + padding top)
+                            const LINE_NAME   = 4.2;
+                            const LINE_BADGE  = 3.8;
+                            const LINE_NOTES  = 3.5;
+                            const PAD_TOP     = 5;   // spazio sopra primo testo
+                            const PAD_BOTTOM  = 3;
+                            const textBlockH  = PAD_TOP
+                                + nameL.length  * LINE_NAME
+                                + (badgeL.length  > 0 ? 1.5 + badgeL.length  * LINE_BADGE  : 0)
+                                + (notesL.length  > 0 ? 1.5 + notesL.length  * LINE_NOTES  : 0)
+                                + PAD_BOTTOM;
+
+                            // La card deve contenere sia il testo sia l'immagine
+                            const cardHeight = Math.max(textBlockH, hasImage ? imgSize + 6 : 0);
+
+                            checkPage(cardHeight + 3);
+
+                            // Sfondo card alternato
+                            doc.setFillColor(idx % 2 === 0 ? 248 : 255, idx % 2 === 0 ? 250 : 255, idx % 2 === 0 ? 252 : 255);
+                            doc.setDrawColor(210, 218, 230);
+                            doc.roundedRect(margin, yPos, contentWidth, cardHeight, 1, 1, 'FD');
+
+                            // Pallino numero
+                            doc.setFillColor(...primaryColor);
+                            doc.circle(margin + 4, yPos + 4.5, 3, 'F');
+                            doc.setTextColor(255, 255, 255);
+                            doc.setFontSize(6);
+                            doc.setFont('helvetica', 'bold');
+                            doc.text(`${idx + 1}`, margin + 4, yPos + 5.8, { align: 'center' });
+
+                            // Immagine a destra (disegnata prima, il testo va sopra se serve)
+                            if (hasImage) {
+                                try {
+                                    let imgFormat = ex.image.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+                                    const imgX = margin + contentWidth - imgSize - 2;
+                                    const imgY = yPos + (cardHeight - imgSize) / 2;
+                                    const img = new Image();
+                                    img.src = ex.image;
+                                    let fw = imgSize, fh = imgSize;
+                                    if (img.width && img.height) {
+                                        const ar = img.width / img.height;
+                                        if (ar > 1) fh = imgSize / ar; else fw = imgSize * ar;
+                                    }
+                                    doc.addImage(ex.image, imgFormat,
+                                        imgX + (imgSize - fw) / 2,
+                                        imgY + (imgSize - fh) / 2,
+                                        fw, fh, undefined, 'FAST');
+                                } catch(e) { /* ignora errori immagine */ }
+                            }
+
+                            // --- DISEGNO TESTO (sempre nella colonna sinistra) ---
+                            let textY = yPos + PAD_TOP;
+
+                            doc.setFontSize(7.5);
+                            doc.setFont('helvetica', 'bold');
+                            doc.setTextColor(...textDark);
+                            doc.text(nameL, textStartX, textY);
+                            textY += nameL.length * LINE_NAME;
+
+                            if (badgeL.length > 0) {
+                                textY += 1.5;
+                                doc.setFontSize(6.5);
+                                doc.setFont('helvetica', 'normal');
+                                doc.setTextColor(...primaryColor);
+                                doc.text(badgeL, textStartX, textY);
+                                textY += badgeL.length * LINE_BADGE;
+                            }
+
+                            if (notesL.length > 0) {
+                                textY += 1.5;
+                                doc.setFontSize(6);
+                                doc.setFont('helvetica', 'italic');
+                                doc.setTextColor(...textLight);
+                                doc.text(notesL, textStartX, textY);
+                            }
+
+                            yPos += cardHeight + 2;
+                        });
+
+                        yPos += 4;
+                    }
+
+                    // Footer
+                    checkPage(10);
+                    doc.setFillColor(...backgroundGray);
+                    doc.rect(0, yPos, pageWidth, 10, 'F');
+                    doc.setTextColor(...textLight);
+                    doc.setFontSize(6);
+                    doc.setFont('helvetica', 'normal');
+                    doc.text('Scheda generata con Workout Planner', pageWidth / 2, yPos + 4, { align: 'center' });
+                    doc.text(new Date().toLocaleDateString('it-IT'), pageWidth / 2, yPos + 8, { align: 'center' });
+
+                    const fileName = `mobile_${workout.workoutName.replace(/[^a-z0-9]/gi, '_')}_${workout.clientName?.replace(/[^a-z0-9]/gi, '_') || 'workout'}.pdf`;
+                    doc.save(fileName);
+                } catch (error) {
+                    console.error('Errore generazione PDF mobile:', error);
+                    alert('Errore nella generazione del PDF mobile: ' + error.message);
+                }
+            };
+
+            // ==================== SCADENZA SCHEDE ====================
+
+            const getExpiryStatus = (workout) => {
+                if (!workout.endDate) return null;
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                const end = new Date(workout.endDate);
+                end.setHours(0, 0, 0, 0);
+                const diffDays = Math.round((end - today) / (1000 * 60 * 60 * 24));
+                if (diffDays < 0)  return { type: 'expired',  days: Math.abs(diffDays), label: `Scaduta ${Math.abs(diffDays)}g fa`,      color: 'bg-red-100 text-red-700 border-red-200',    dot: 'bg-red-500'    };
+                if (diffDays <= 7) return { type: 'expiring', days: diffDays,            label: `Scade tra ${diffDays}g`,                 color: 'bg-yellow-100 text-yellow-700 border-yellow-200', dot: 'bg-yellow-500' };
+                return               { type: 'active',   days: diffDays,            label: `Attiva (${diffDays}g)`,                  color: 'bg-green-100 text-green-700 border-green-200',  dot: 'bg-green-500'  };
+            };
+
+            // ==================== PROGRESSI ====================
+
+            const saveSession = async () => {
+                if (!selectedProgressWorkout) return;
+                const entries = Object.entries(sessionInputs).filter(([, v]) => {
+                    if (v.setWeights) return v.setWeights.some(w => w !== '') || v.reps;
+                    return v.weight || v.reps;
+                });
+                if (entries.length === 0) { alert('Inserisci almeno un dato (peso o reps) per un esercizio.'); return; }
+                const session = {
+                    id: Date.now(),
+                    workoutId: selectedProgressWorkout.id,
+                    clientId: selectedProgressWorkout.clientId,
+                    dayNum: selectedProgressDay,
+                    date: sessionDate,
+                    entries: sessionInputs
+                };
+                const ok = await saveData('sessions', session, sessions, setSessions);
+                if (ok) { setSessionInputs({}); alert('Sessione salvata!'); }
+            };
+
+            const deleteSession = async (id) => {
+                if (confirm('Eliminare questa sessione?')) {
+                    await deleteData('sessions', id, sessions, setSessions);
+                }
+            };
+
+            const startEditSession = (s) => {
+                setEditingSessionId(s.id);
+                setEditingSessionDate(s.date);
+                setEditingSessionInputs(JSON.parse(JSON.stringify(s.entries)));
+            };
+
+            const cancelEditSession = () => {
+                setEditingSessionId(null);
+                setEditingSessionInputs({});
+                setEditingSessionDate('');
+            };
+
+            const saveEditSession = async (originalSession) => {
+                const hasData = Object.values(editingSessionInputs).some(v => {
+                    if (v.setWeights) return v.setWeights.some(w => w !== '') || v.reps;
+                    return v.weight || v.reps;
+                });
+                if (!hasData) { alert('Inserisci almeno un dato prima di salvare.'); return; }
+                const updated = { ...originalSession, date: editingSessionDate, entries: editingSessionInputs };
+                try {
+                    await updateInStore('sessions', updated);
+                    setSessions(prev => prev.map(s => s.id === updated.id ? updated : s));
+                    cancelEditSession();
+                } catch(e) { alert('Errore nel salvataggio della modifica.'); }
+            };
+
+            // Helper: calcola tonnellaggio (supporta pesi per serie e vecchio formato)
+            const calcEntryTonnage = (entry, exerciseSets) => {
+                if (!entry) return { tonnage: null, weight: null, reps: null, sets: null, setWeights: null };
+                const reps = parseInt(entry.reps) || null;
+                if (entry.setWeights && Array.isArray(entry.setWeights)) {
+                    const validSets = entry.setWeights.map(w => ({ kg: parseFloat(w) || null })).filter(s => s.kg !== null);
+                    if (validSets.length > 0 && reps !== null) {
+                        const tonnage = validSets.reduce((sum, s) => sum + s.kg * reps, 0);
+                        const avgWeight = tonnage / (validSets.length * reps);
+                        return { tonnage: Math.round(tonnage * 10) / 10, weight: Math.round(avgWeight * 10) / 10, reps, sets: validSets.length, setWeights: entry.setWeights };
+                    }
+                    return { tonnage: null, weight: null, reps, sets: entry.setWeights.length, setWeights: entry.setWeights };
+                }
+                const weight = parseFloat(entry?.weight) || null;
+                const sets = parseInt(entry?.sets) || parseInt(exerciseSets) || 1;
+                const tonnage = (weight !== null && reps !== null) ? sets * reps * weight : null;
+                return { tonnage, weight, reps, sets, setWeights: null };
+            };
+
+            // Recupera sessioni per una scheda+giorno, ordinate per data
+            const getSessionsForDay = (workoutId, dayNum) =>
+                sessions
+                    .filter(s => s.workoutId === workoutId && s.dayNum === dayNum)
+                    .sort((a, b) => new Date(a.date) - new Date(b.date));
+
+            // Dati grafico per un esercizio (tonnellaggio reale con pesi per serie)
+            const getChartData = (workoutId, dayNum, exId, exercise) =>
+                getSessionsForDay(workoutId, dayNum)
+                    .map(s => {
+                        const calc = calcEntryTonnage(s.entries[exId], exercise?.sets);
+                        return { date: s.date, ...calc };
+                    })
+                    .filter(d => d.tonnage !== null || d.weight !== null || d.reps !== null);
+
+            // Dati grafico su TUTTE le schede del cliente (stesso esercizio per nome)
+            const getChartDataAllWorkouts = (clientId, exerciseName, exercise) => {
+                const clientWorkouts = workouts.filter(w => w.clientId === clientId);
+                const allPoints = [];
+                clientWorkouts.forEach(w => {
+                    [1,2,3,4,5].forEach(dayNum => {
+                        const dayExercises = w.days[dayNum] || [];
+                        const matchingEx = dayExercises.find(e => e.name.trim().toLowerCase() === exerciseName.trim().toLowerCase());
+                        if (!matchingEx) return;
+                        const daySessions = sessions.filter(s => s.workoutId === w.id && s.dayNum === dayNum);
+                        daySessions.forEach(s => {
+                            const entry = s.entries[matchingEx.id];
+                            if (!entry) return;
+                            const calc = calcEntryTonnage(entry, matchingEx?.sets || exercise?.sets);
+                            if (calc.tonnage !== null || calc.weight !== null || calc.reps !== null) {
+                                allPoints.push({ date: s.date, ...calc, workoutName: w.workoutName });
+                            }
+                        });
+                    });
+                });
+                return allPoints
+                    .sort((a, b) => new Date(a.date) - new Date(b.date))
+                    .filter((d, i, arr) => i === 0 || d.date !== arr[i-1].date || d.tonnage !== arr[i-1].tonnage);
+            };
+
+            // Grafico SVG inline - Tonnellaggio (serie x reps x kg)
+            const MiniChart = ({ data, label }) => {
+                if (!data || data.length < 1) return (
+                    <div className="text-xs text-gray-400 italic py-4 text-center">Nessun dato registrato</div>
+                );
+                const W = 420, H = 130, padL = 52, padR = 16, padT = 18, padB = 32;
+                const innerW = W - padL - padR;
+                const innerH = H - padT - padB;
+
+                const tonnageData = data.filter(d => d.tonnage !== null);
+                const hasTonn = tonnageData.length > 0;
+
+                const buildLine = (arr, key) => {
+                    if (arr.length === 0) return { path: '', dots: [], min: 0, max: 0 };
+                    const vals = arr.map(d => d[key]);
+                    const min = Math.min(...vals);
+                    const max = Math.max(...vals);
+                    const range = max - min || 1;
+                    const xStep = data.length > 1 ? innerW / (data.length - 1) : innerW / 2;
+                    const points = arr.map(d => {
+                        const i = data.indexOf(d);
+                        const x = padL + i * xStep;
+                        const y = padT + innerH - ((d[key] - min) / range) * innerH;
+                        return { x, y, val: d[key], date: d.date };
+                    });
+                    const path = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+                    return { path, dots: points, min, max };
+                };
+
+                const tLine = buildLine(tonnageData, 'tonnage');
+                const xStep = data.length > 1 ? innerW / (data.length - 1) : innerW / 2;
+
+                const delta = tonnageData.length >= 2
+                    ? (((tonnageData[tonnageData.length-1].tonnage - tonnageData[0].tonnage) / tonnageData[0].tonnage) * 100).toFixed(1)
+                    : null;
+
+                return (
+                    <div>
+                        <div className="flex items-center justify-between mb-2">
+                            <div className="text-xs font-semibold text-gray-700">{label}</div>
+                            {delta !== null && (
+                                <div className={`text-xs font-bold px-2 py-0.5 rounded-full ${parseFloat(delta) >= 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                                    {parseFloat(delta) >= 0 ? '\u25b2' : '\u25bc'} {Math.abs(delta)}% rispetto alla prima sessione
+                                </div>
+                            )}
+                        </div>
+                        <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{display:'block'}}>
+                            {[0, 0.25, 0.5, 0.75, 1].map(t => {
+                                const y = padT + innerH * (1 - t);
+                                const val = tLine.min + (tLine.max - tLine.min) * t;
+                                return (
+                                    <g key={t}>
+                                        <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#e5e7eb" strokeWidth="1"/>
+                                        <text x={padL - 4} y={y + 3} textAnchor="middle" fontSize="8" fill="#9ca3af">{Math.round(val)}</text>
+                                    </g>
+                                );
+                            })}
+                            <text x={12} y={padT + innerH / 2} textAnchor="middle" fontSize="8" fill="#16a34a" transform={`rotate(-90, 12, ${padT + innerH / 2})`}>Tonn. (kg)</text>
+                            {data.map((d, i) => (
+                                <text key={i} x={padL + i * xStep} y={H - 6} textAnchor="middle" fontSize="8" fill="#9ca3af">
+                                    {d.date.slice(5)}
+                                </text>
+                            ))}
+                            {hasTonn && tLine.path && (() => {
+                                const firstX = tLine.dots[0].x.toFixed(1);
+                                const lastX  = tLine.dots[tLine.dots.length-1].x.toFixed(1);
+                                const baseY  = (padT + innerH).toFixed(1);
+                                return <path d={`${tLine.path} L${lastX},${baseY} L${firstX},${baseY} Z`} fill="#16a34a" fillOpacity="0.08"/>;
+                            })()}
+                            {hasTonn && tLine.path && <>
+                                <path d={tLine.path} fill="none" stroke="#16a34a" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
+                                {tLine.dots.map((p, i) => (
+                                    <g key={i}>
+                                        <circle cx={p.x} cy={p.y} r="4" fill="#16a34a"/>
+                                        <circle cx={p.x} cy={p.y} r="2" fill="white"/>
+                                        <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize="8" fill="#16a34a" fontWeight="bold">{p.val}</text>
+                                    </g>
+                                ))}
+                            </>}
+                            {!hasTonn && (
+                                <text x={W/2} y={H/2} textAnchor="middle" fontSize="10" fill="#9ca3af">Inserisci sia kg che reps per calcolare il tonnellaggio</text>
+                            )}
+                        </svg>
+                        <div className="flex gap-4 mt-1">
+                            <span className="text-xs flex items-center gap-1">
+                                <span className="inline-block w-4 h-0.5 bg-green-600"></span>
+                                Tonnellaggio (serie x reps x kg)
+                            </span>
+                        </div>
+                        {data.length > 0 && (
+                            <div className="mt-3 overflow-x-auto">
+                                <table className="w-full text-xs border-collapse">
+                                    <thead>
+                                        <tr className="bg-gray-50">
+                                            <th className="text-left px-2 py-1 border border-gray-200 text-gray-600">Data</th>
+                                            {data.some(d => d.workoutName) && <th className="text-left px-2 py-1 border border-gray-200 text-purple-600">Scheda</th>}
+                                            <th className="text-center px-2 py-1 border border-gray-200 text-gray-600">Serie</th>
+                                            <th className="text-center px-2 py-1 border border-gray-200 text-orange-500">Reps</th>
+                                            <th className="text-left px-2 py-1 border border-gray-200 text-blue-600">Kg/serie</th>
+                                            <th className="text-center px-2 py-1 border border-gray-200 text-green-700 font-bold">Tonn.</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {data.map((d, i) => (
+                                            <tr key={i} className={i % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
+                                                <td className="px-2 py-1 border border-gray-200 text-gray-700">{new Date(d.date).toLocaleDateString('it-IT',{day:'2-digit',month:'short'})}</td>
+                                                {data.some(d => d.workoutName) && <td className="px-2 py-1 border border-gray-200 text-purple-700 text-xs">{d.workoutName || '-'}</td>}
+                                                <td className="px-2 py-1 border border-gray-200 text-center text-gray-600">{d.sets || '-'}</td>
+                                                <td className="px-2 py-1 border border-gray-200 text-center text-orange-600">{d.reps || '-'}</td>
+                                                <td className="px-2 py-1 border border-gray-200 text-blue-600 text-xs">
+                                                    {d.setWeights && d.setWeights.some(w => w !== '')
+                                                        ? <span className="flex flex-wrap gap-0.5">{d.setWeights.map((w, si) => w !== '' && <span key={si} className="bg-blue-50 px-1 rounded">S{si+1}:{w}</span>)}</span>
+                                                        : (d.weight ? d.weight : '-')
+                                                    }
+                                                </td>
+                                                <td className="px-2 py-1 border border-gray-200 text-center font-bold text-green-700">{d.tonnage ? d.tonnage + ' kg' : '-'}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+                );
+            };
+
+            // Schermata di caricamento
+            if (isLoading) {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+                        <div className="bg-white p-8 rounded-lg shadow-xl text-center">
+                            <div className="loading-spinner mb-4"></div>
+                            <p className="text-gray-600">Caricamento dati...</p>
+                            <p className="text-sm text-gray-500 mt-2">Sto migrando a IndexedDB per più spazio!</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            // JSX COMPLETO
+            return (
+                <div className="min-h-screen bg-gray-50 flex flex-col" style={{maxWidth:'100vw',overflow:'hidden'}}>
+
+                    {/* ===== TOP HEADER ===== */}
+                    <div className="bg-blue-600 text-white px-4 py-3 flex items-center justify-between shadow-md no-print flex-shrink-0">
+                        <div className="flex items-center gap-2">
+                            <TrendingUp className="w-5 h-5"/>
+                            <span className="font-bold text-base tracking-wide">Workout Planner</span>
+                        </div>
+                        <div className="text-xs text-blue-200 font-medium">
+                            {clients.length} clienti · {workouts.length} schede
+                        </div>
+                    </div>
+
+                    {/* ===== CONTENUTO SCROLLABILE ===== */}
+                    <div className="flex-1 overflow-y-auto scroll-area pb-24">
+
+                        {activeTab === 'workouts' && (
+                            <div className="p-4 space-y-4">
+
+                                {editingWorkoutId && (
+                                    <div className="p-3 bg-yellow-50 border-l-4 border-yellow-400 rounded-r-lg flex items-center justify-between">
+                                        <span className="text-sm font-medium text-yellow-800">✏️ Modifica scheda</span>
+                                        <button onClick={cancelEdit} className="text-yellow-700 text-sm underline">Annulla</button>
+                                    </div>
+                                )}
+
+                                {/* NOME SCHEDA */}
+                                <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+                                    <h2 className="font-bold text-gray-800 text-base">📋 Nuova Scheda</h2>
+                                    <input type="text" value={currentWorkout.workoutName}
+                                        onChange={(e) => setCurrentWorkout({...currentWorkout, workoutName: e.target.value})}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-400 focus:outline-none bg-gray-50 text-base"
+                                        placeholder="Nome scheda (es: Mese 1, Forza...)"/>
+
+                                    {/* TEMPLATE */}
+                                    {templates.length > 0 && (
+                                        <select onChange={(e) => {const t = templates.find(x => x.id === parseInt(e.target.value)); if(t) loadTemplate(t); e.target.value='';}}
+                                            className="w-full px-4 py-3 border border-purple-200 bg-purple-50 rounded-xl text-sm text-purple-800 focus:ring-2 focus:ring-purple-300 focus:outline-none">
+                                            <option value="">📁 Carica template...</option>
+                                            {templates.map(t => <option key={t.id} value={t.id}>{t.workoutName} ({Object.values(t.days).reduce((a,b)=>a+b.length,0)} es.)</option>)}
+                                        </select>
+                                    )}
+                                </div>
+
+                                {/* CLIENTE */}
+                                <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+                                    <h2 className="font-bold text-gray-800 text-base">👤 Cliente</h2>
+                                    <select value={currentWorkout.clientId || ''}
+                                        onChange={(e) => {const c = clients.find(x => x.id === parseInt(e.target.value)); if(c) selectClientForWorkout(c);}}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none">
+                                        <option value="">Seleziona cliente...</option>
+                                        {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                    </select>
+                                    <input type="text" value={currentWorkout.clientName}
+                                        onChange={(e) => setCurrentWorkout({...currentWorkout, clientName: e.target.value, clientId: null})}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none"
+                                        placeholder="...oppure scrivi il nome"/>
+                                </div>
+
+                                {/* DATE + OBIETTIVO */}
+                                <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+                                    <h2 className="font-bold text-gray-800 text-base">🎯 Dettagli</h2>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="text-xs text-gray-500 mb-1 block font-medium">Data inizio</label>
+                                            <input type="date" value={currentWorkout.startDate}
+                                                onChange={(e) => setCurrentWorkout({...currentWorkout, startDate: e.target.value})}
+                                                className="w-full px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none"/>
+                                        </div>
+                                        <div>
+                                            <label className="text-xs text-gray-500 mb-1 block font-medium">Data fine</label>
+                                            <input type="date" value={currentWorkout.endDate}
+                                                onChange={(e) => setCurrentWorkout({...currentWorkout, endDate: e.target.value})}
+                                                className="w-full px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none"/>
+                                        </div>
+                                    </div>
+                                    <input type="text" value={currentWorkout.goal}
+                                        onChange={(e) => setCurrentWorkout({...currentWorkout, goal: e.target.value})}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none"
+                                        placeholder="Obiettivo (es: Forza, Ipertrofia...)"/>
+                                </div>
+
+                                {/* SELEZIONE GIORNO */}
+                                <div className="bg-white rounded-2xl shadow-sm p-4">
+                                    <h2 className="font-bold text-gray-800 text-base mb-3">📅 Giorno</h2>
+                                    <div className="flex gap-2 overflow-x-auto pb-1 day-scroll">
+                                        {[1,2,3,4,5].map(d => (
+                                            <button key={d} onClick={() => setSelectedDay(d)}
+                                                className={`flex-shrink-0 flex flex-col items-center justify-center w-16 h-16 rounded-xl font-semibold transition tab-btn ${selectedDay === d ? 'bg-blue-600 text-white shadow-md' : 'bg-gray-100 text-gray-600'}`}>
+                                                <span className="text-xs">G</span>
+                                                <span className="text-xl font-bold">{d}</span>
+                                                {currentWorkout.days[d].length > 0 && (
+                                                    <span className={`text-xs mt-0.5 ${selectedDay === d ? 'text-blue-200' : 'text-blue-500'}`}>
+                                                        {currentWorkout.days[d].length}es
+                                                    </span>
+                                                )}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* LIBRERIA + AGGIUNGI ESERCIZIO */}
+                                <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <h2 className="font-bold text-gray-800 text-base">💪 Aggiungi Esercizio — G{selectedDay}</h2>
+                                    </div>
+
+                                    {/* Bottoni libreria/carica */}
+                                    <div className="flex gap-2">
+                                        {Object.keys(exerciseLibrary).length > 0 && (
+                                            <button onClick={() => setShowLibrary(!showLibrary)}
+                                                className={`flex-1 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition ${showLibrary ? 'bg-orange-500 text-white' : 'bg-orange-50 text-orange-700 border border-orange-200'}`}>
+                                                <Database className="w-4 h-4"/>
+                                                {showLibrary ? 'Chiudi' : 'Libreria'}
+                                            </button>
+                                        )}
+                                        <label className={`flex-1 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${libraryLoading ? 'bg-gray-100 text-gray-400' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'}`}>
+                                            {libraryLoading ? <><span className="loading-spinner" style={{width:14,height:14,borderWidth:2}}></span> Carico...</> : <><Upload className="w-4 h-4"/>{Object.keys(exerciseLibrary).length > 0 ? 'Ricarica ZIP' : 'Carica ZIP'}</>}
+                                            <input type="file" accept=".zip" onChange={loadLibraryFromZip} className="hidden" disabled={libraryLoading}/>
+                                        </label>
+                                    </div>
+
+                                    {/* PANNELLO LIBRERIA */}
+                                    {showLibrary && Object.keys(exerciseLibrary).length > 0 && (
+                                        <div className="border-2 border-orange-200 rounded-xl overflow-hidden">
+                                            <div className="bg-orange-500 px-3 py-2 flex items-center justify-between">
+                                                <span className="text-white font-bold text-sm">Tocca per aggiungere al G{selectedDay}</span>
+                                                <span className="text-orange-100 text-xs">{Object.values(exerciseLibrary).reduce((t,v)=>t+v.length,0)} es.</span>
+                                            </div>
+                                            <div className="flex overflow-x-auto bg-orange-50 border-b border-orange-200 day-scroll">
+                                                {Object.keys(exerciseLibrary).map(group => (
+                                                    <button key={group} onClick={() => { setLibraryTab(group); setLibrarySearch(''); }}
+                                                        className={`px-3 py-2 text-xs font-semibold whitespace-nowrap border-b-2 transition ${libraryTab === group ? 'border-orange-500 text-orange-700 bg-white' : 'border-transparent text-gray-600'}`}>
+                                                        {group} <span className="text-gray-400">({exerciseLibrary[group].length})</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <div className="bg-white px-3 py-2 border-b border-orange-100">
+                                                <input type="text" value={librarySearch} onChange={e => setLibrarySearch(e.target.value)}
+                                                    placeholder={`Cerca in ${libraryTab || ''}...`}
+                                                    className="w-full pl-3 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-orange-300 focus:outline-none bg-gray-50"/>
+                                            </div>
+                                            <div className="bg-white p-3 max-h-56 overflow-y-auto scroll-area">
+                                                {(() => {
+                                                    const exs = (exerciseLibrary[libraryTab] || []).filter(ex => !librarySearch || ex.name.toLowerCase().includes(librarySearch.toLowerCase()));
+                                                    if (exs.length === 0) return <p className="text-center text-gray-400 text-sm py-4">Nessun esercizio trovato</p>;
+                                                    return (
+                                                        <div className="grid grid-cols-3 gap-2">
+                                                            {exs.map((ex, i) => (
+                                                                <button key={i} onClick={() => addExerciseFromLibrary(ex)}
+                                                                    className="flex flex-col items-center gap-1 p-2 rounded-xl border-2 border-transparent active:border-orange-400 active:bg-orange-50 transition text-center">
+                                                                    <div className="w-full aspect-square rounded-lg overflow-hidden bg-gray-100">
+                                                                        <img src={ex.image} alt={ex.name} className="w-full h-full object-cover"/>
+                                                                    </div>
+                                                                    <span className="text-xs text-gray-700 font-medium leading-tight line-clamp-2">{ex.name}</span>
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    );
+                                                })()}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* FORM AGGIUNGI */}
+                                    {newExercise.image && (
+                                        <div className="relative inline-block">
+                                            <img src={newExercise.image} alt="Preview" className="w-20 h-20 object-cover rounded-xl border-2 border-gray-200"/>
+                                            <button onClick={removeImage} className="absolute -top-1.5 -right-1.5 bg-red-500 text-white rounded-full p-0.5">
+                                                <X className="w-3.5 h-3.5"/>
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    <input type="text" value={newExercise.name}
+                                        onChange={(e) => setNewExercise({...newExercise, name: e.target.value})}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none"
+                                        placeholder="Nome esercizio *"/>
+
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input type="text" value={newExercise.sets} onChange={(e) => setNewExercise({...newExercise, sets: e.target.value})}
+                                            className="px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none" placeholder="Serie"/>
+                                        <input type="text" value={newExercise.reps} onChange={(e) => setNewExercise({...newExercise, reps: e.target.value})}
+                                            className="px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none" placeholder="Ripetizioni"/>
+                                        <div className="flex gap-1.5">
+                                            <input type="text" value={newExercise.time} onChange={(e) => setNewExercise({...newExercise, time: e.target.value})}
+                                                className="flex-1 px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none" placeholder="Tempo"/>
+                                            <select value={newExercise.timeUnit} onChange={(e) => setNewExercise({...newExercise, timeUnit: e.target.value})}
+                                                className="w-16 px-1 py-3 border border-gray-200 rounded-xl bg-gray-50 text-sm focus:ring-2 focus:ring-blue-400 focus:outline-none">
+                                                <option value="sec">sec</option>
+                                                <option value="min">min</option>
+                                            </select>
+                                        </div>
+                                        <input type="text" value={newExercise.weight} onChange={(e) => setNewExercise({...newExercise, weight: e.target.value})}
+                                            className="px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none" placeholder="Peso (kg)"/>
+                                        <input type="text" value={newExercise.rest} onChange={(e) => setNewExercise({...newExercise, rest: e.target.value})}
+                                            className="px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none" placeholder="Recupero"/>
+                                        <label className="flex items-center justify-center px-3 py-3 border border-gray-200 rounded-xl bg-gray-50 cursor-pointer text-sm text-gray-600 gap-1.5">
+                                            <Upload className="w-4 h-4"/>{newExercise.image ? 'Cambia foto' : 'Foto'}
+                                            <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden"/>
+                                        </label>
+                                    </div>
+
+                                    <input type="text" value={newExercise.notes} onChange={(e) => setNewExercise({...newExercise, notes: e.target.value})}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none"
+                                        placeholder="Note (opzionale)"/>
+
+                                    <button onClick={addExercise}
+                                        className="w-full py-3.5 bg-blue-600 text-white rounded-xl font-bold text-base flex items-center justify-center gap-2 active:bg-blue-700 transition shadow-sm">
+                                        <Plus className="w-5 h-5"/>Aggiungi Esercizio
+                                    </button>
+                                </div>
+
+                                {/* LISTA ESERCIZI */}
+                                {currentWorkout.days[selectedDay].length > 0 && (
+                                    <div className="bg-white rounded-2xl shadow-sm p-4">
+                                        <h3 className="font-bold text-gray-800 mb-3">Esercizi — Giorno {selectedDay} ({currentWorkout.days[selectedDay].length})</h3>
+                                        <div className="space-y-3">
+                                            {currentWorkout.days[selectedDay].map((ex, i) => (
+                                                <div key={ex.id} className="exercise-card flex items-start gap-3 bg-gray-50 p-3 rounded-xl border border-gray-100">
+                                                    {ex.image && <img src={ex.image} className="w-14 h-14 object-cover rounded-lg border border-gray-200 flex-shrink-0"/>}
+                                                    <div className="flex-1 space-y-2 min-w-0">
+                                                        <input type="text" value={ex.name}
+                                                            onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].name=e.target.value; setCurrentWorkout(u); }}
+                                                            className="w-full px-2 py-1.5 border border-gray-200 rounded-lg text-sm font-semibold bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none"/>
+                                                        <div className="grid grid-cols-3 gap-1.5">
+                                                            <input type="text" value={ex.sets||''} placeholder="Serie"
+                                                                onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].sets=e.target.value; setCurrentWorkout(u); }}
+                                                                className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none text-center"/>
+                                                            <input type="text" value={ex.reps||''} placeholder="Rips"
+                                                                onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].reps=e.target.value; setCurrentWorkout(u); }}
+                                                                className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none text-center"/>
+                                                            <input type="text" value={ex.weight||''} placeholder="kg"
+                                                                onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].weight=e.target.value; setCurrentWorkout(u); }}
+                                                                className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none text-center"/>
+                                                            <input type="text" value={ex.time||''} placeholder="Tempo"
+                                                                onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].time=e.target.value; setCurrentWorkout(u); }}
+                                                                className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none text-center"/>
+                                                            <input type="text" value={ex.rest||''} placeholder="Rec."
+                                                                onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].rest=e.target.value; setCurrentWorkout(u); }}
+                                                                className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none text-center"/>
+                                                        </div>
+                                                        <input type="text" value={ex.notes||''} placeholder="Note..."
+                                                            onChange={(e) => { const u={...currentWorkout}; u.days[selectedDay][i].notes=e.target.value; setCurrentWorkout(u); }}
+                                                            className="w-full px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-1 focus:ring-blue-400 focus:outline-none"/>
+                                                    </div>
+                                                    <div className="flex flex-col gap-1 flex-shrink-0">
+                                                        <button onClick={() => moveExercise(selectedDay, i, 'up')} className="p-2 text-blue-500 active:text-blue-700 rounded-lg active:bg-blue-50">
+                                                            <ArrowUp className="w-4 h-4"/>
+                                                        </button>
+                                                        <button onClick={() => moveExercise(selectedDay, i, 'down')} className="p-2 text-blue-500 active:text-blue-700 rounded-lg active:bg-blue-50">
+                                                            <ArrowDown className="w-4 h-4"/>
+                                                        </button>
+                                                        <button onClick={() => removeExercise(selectedDay, ex.id)} className="p-2 text-red-500 active:text-red-700 rounded-lg active:bg-red-50 mt-1">
+                                                            <Trash2 className="w-4 h-4"/>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* SALVA */}
+                                {getTotalExercises() > 0 && (
+                                    <div className="space-y-2">
+                                        <button onClick={saveWorkout}
+                                            className="w-full py-4 bg-green-600 text-white rounded-2xl font-bold text-base flex items-center justify-center gap-2 active:bg-green-700 shadow-sm">
+                                            <Save className="w-5 h-5"/>{editingWorkoutId ? 'Aggiorna Scheda' : 'Salva Scheda'}
+                                        </button>
+                                        {editingWorkoutId && (
+                                            <button onClick={() => {if(confirm('Convertire in template?')){const t={id:Date.now(),workoutName:currentWorkout.workoutName,goal:currentWorkout.goal,days:JSON.parse(JSON.stringify(currentWorkout.days)),createdAt:new Date().toISOString()};setTemplates([...templates,t]);alert('Template creato!');}}}
+                                                className="w-full py-3.5 bg-purple-600 text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-2 active:bg-purple-700">
+                                                <Copy className="w-4 h-4"/>Converti in Template
+                                            </button>
+                                        )}
+                                        {!editingWorkoutId && (
+                                            <button onClick={saveAsTemplate}
+                                                className="w-full py-3.5 bg-purple-600 text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-2 active:bg-purple-700">
+                                                <Save className="w-4 h-4"/>Salva come Template
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {activeTab === 'clients' && (
+                            <div className="p-4 space-y-4">
+
+                                {/* Aggiungi cliente */}
+                                <div className="bg-white rounded-2xl shadow-sm p-4">
+                                    <h2 className="font-bold text-gray-800 text-base mb-3">👤 Gestione Clienti</h2>
+                                    <div className="flex gap-2">
+                                        <input type="text" value={newClientName}
+                                            onChange={(e) => setNewClientName(e.target.value)}
+                                            onKeyPress={(e) => e.key === 'Enter' && addClient()}
+                                            className="flex-1 px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-blue-400 focus:outline-none"
+                                            placeholder="Nome nuovo cliente..."/>
+                                        <button onClick={addClient}
+                                            className="px-4 py-3 bg-blue-600 text-white rounded-xl font-bold flex items-center gap-1.5 active:bg-blue-700 shadow-sm">
+                                            <Plus className="w-5 h-5"/>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Barre di ricerca */}
+                                {clients.length > 0 && (
+                                    <div className="space-y-2">
+                                        <div className="relative">
+                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"/>
+                                            <input type="text" value={searchClients} onChange={e => setSearchClients(e.target.value)}
+                                                placeholder="Cerca cliente..."
+                                                className="w-full pl-10 pr-8 py-3 border border-gray-200 bg-white rounded-xl text-base focus:ring-2 focus:ring-blue-400 focus:outline-none shadow-sm"/>
+                                            {searchClients && <button onClick={() => setSearchClients('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"><X className="w-4 h-4"/></button>}
+                                        </div>
+                                        <div className="relative">
+                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-400"/>
+                                            <input type="text" value={searchWorkouts} onChange={e => setSearchWorkouts(e.target.value)}
+                                                placeholder="Cerca scheda..."
+                                                className="w-full pl-10 pr-8 py-3 border border-purple-100 bg-white rounded-xl text-base focus:ring-2 focus:ring-purple-400 focus:outline-none shadow-sm"/>
+                                            {searchWorkouts && <button onClick={() => setSearchWorkouts('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"><X className="w-4 h-4"/></button>}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {clients.length === 0 ? (
+                                    <div className="text-center py-16 text-gray-400 bg-white rounded-2xl shadow-sm">
+                                        <User className="w-14 h-14 mx-auto mb-3 opacity-30"/>
+                                        <p className="font-semibold">Nessun cliente</p>
+                                        <p className="text-sm mt-1">Aggiungine uno qui sopra</p>
+                                    </div>
+                                ) : (() => {
+                                    let filtered = clients.filter(c => c.name.toLowerCase().includes(searchClients.toLowerCase()));
+                                    if (searchWorkouts.trim()) filtered = filtered.filter(c => getClientWorkouts(c.id).some(w => w.workoutName?.toLowerCase().includes(searchWorkouts.toLowerCase())));
+                                    return (
+                                        <div className="space-y-3">
+                                            {filtered.map(client => {
+                                                const allClientWorkouts = getClientWorkouts(client.id);
+                                                const visibleWorkouts = searchWorkouts.trim() ? allClientWorkouts.filter(w => w.workoutName?.toLowerCase().includes(searchWorkouts.toLowerCase())) : allClientWorkouts;
+                                                const isExpanded = expandedClients.includes(client.id) || (searchWorkouts.trim() && visibleWorkouts.length > 0);
+                                                const highlightName = (text, query) => {
+                                                    if (!query) return text;
+                                                    const idx = text.toLowerCase().indexOf(query.toLowerCase());
+                                                    if (idx === -1) return text;
+                                                    return <>{text.slice(0, idx)}<mark className="bg-yellow-200 rounded px-0.5">{text.slice(idx, idx + query.length)}</mark>{text.slice(idx + query.length)}</>;
+                                                };
+                                                return (
+                                                    <div key={client.id} className="bg-white rounded-2xl shadow-sm overflow-hidden">
+                                                        <div className="p-4 flex items-center justify-between">
+                                                            <div className="flex items-center gap-3">
+                                                                <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
+                                                                    <User className="w-5 h-5 text-blue-600"/>
+                                                                </div>
+                                                                <div>
+                                                                    <p className="font-semibold text-gray-800">{highlightName(client.name, searchClients)}</p>
+                                                                    <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                                                        <p className="text-xs text-gray-500">{allClientWorkouts.length} schede</p>
+                                                                        {(() => {
+                                                                            const expired = allClientWorkouts.filter(w => getExpiryStatus(w)?.type === 'expired').length;
+                                                                            const expiring = allClientWorkouts.filter(w => getExpiryStatus(w)?.type === 'expiring').length;
+                                                                            return <>
+                                                                                {expired > 0 && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">{expired} scad.</span>}
+                                                                                {expiring > 0 && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-full bg-yellow-100 text-yellow-700">{expiring} in scad.</span>}
+                                                                            </>;
+                                                                        })()}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex items-center gap-1">
+                                                                {allClientWorkouts.length > 0 && (
+                                                                    <button onClick={() => toggleClientExpand(client.id)}
+                                                                        className="p-2.5 bg-blue-50 text-blue-600 rounded-xl active:bg-blue-100">
+                                                                        {isExpanded ? <ChevronUp className="w-5 h-5"/> : <ChevronDown className="w-5 h-5"/>}
+                                                                    </button>
+                                                                )}
+                                                                <button onClick={() => deleteClient(client.id)} className="p-2.5 text-red-500 active:text-red-700 rounded-xl active:bg-red-50">
+                                                                    <Trash2 className="w-5 h-5"/>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+
+                                                        {isExpanded && visibleWorkouts.length > 0 && (
+                                                            <div className="border-t border-gray-100 px-4 pb-4 pt-3 space-y-2">
+                                                                {visibleWorkouts.map(workout => {
+                                                                    const totalEx = Object.values(workout.days).reduce((t,d) => t+d.length,0);
+                                                                    const activeDays = Object.entries(workout.days).filter(([k,e]) => e.length>0).length;
+                                                                    const expiry = getExpiryStatus(workout);
+                                                                    return (
+                                                                        <div key={workout.id} className={`rounded-xl p-3 border-2 ${expiry ? expiry.color.split(' ').find(c => c.startsWith('border')) || 'border-gray-200' : 'border-gray-200'} bg-gray-50`}>
+                                                                            <div className="flex items-start justify-between gap-2 mb-2">
+                                                                                <div className="flex-1 min-w-0">
+                                                                                    <p className="font-semibold text-sm text-gray-800 truncate">{highlightName(workout.workoutName || 'Scheda', searchWorkouts)}</p>
+                                                                                    {expiry && (
+                                                                                        <span className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border mt-1 ${expiry.color}`}>
+                                                                                            <span className={`w-1.5 h-1.5 rounded-full ${expiry.dot}`}></span>{expiry.label}
+                                                                                        </span>
+                                                                                    )}
+                                                                                    <p className="text-xs text-gray-500 mt-1">{activeDays} giorni · {totalEx} esercizi{workout.goal ? ` · ${workout.goal}` : ''}</p>
+                                                                                    <p className="text-xs text-gray-400">{(workout.startDate ? new Date(workout.startDate).toLocaleDateString('it-IT') : '---')} → {(workout.endDate ? new Date(workout.endDate).toLocaleDateString('it-IT') : '---')}</p>
+                                                                                </div>
+                                                                                <div className="flex gap-1 flex-shrink-0">
+                                                                                    <button onClick={() => editWorkout(workout)} className="p-2 text-yellow-600 rounded-lg active:bg-yellow-50">
+                                                                                        <Edit className="w-4 h-4"/>
+                                                                                    </button>
+                                                                                    <button onClick={() => generatePDF(workout)} className="p-2 text-blue-600 rounded-lg active:bg-blue-50">
+                                                                                        <Printer className="w-4 h-4"/>
+                                                                                    </button>
+                                                                                    <button onClick={() => generateMobilePDF(workout)} className="p-2 text-purple-600 rounded-lg active:bg-purple-50">
+                                                                                        <Smartphone className="w-4 h-4"/>
+                                                                                    </button>
+                                                                                    <button onClick={() => deleteWorkout(workout.id)} className="p-2 text-red-500 rounded-lg active:bg-red-50">
+                                                                                        <Trash2 className="w-4 h-4"/>
+                                                                                    </button>
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    );
+                                })()}
+                            </div>
+                        )}
+
+                        {activeTab === 'progress' && (
+                            <div className="p-4 space-y-4">
+                                <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+                                    <h2 className="font-bold text-gray-800 text-base">📈 Progressi Allenamento</h2>
+                                    <select className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-green-400 focus:outline-none"
+                                        value={selectedProgressClient || ''}
+                                        onChange={e => {
+                                            const clientId = e.target.value ? parseInt(e.target.value) : null;
+                                            setSelectedProgressClient(clientId);
+                                            setSelectedProgressWorkout(null);
+                                            setSelectedProgressDay(1);
+                                            setSessionInputs({});
+                                            setProgressView('log');
+                                        }}>
+                                        <option value="">👥 Tutti i clienti</option>
+                                        {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                    </select>
+                                    {(() => {
+                                        const filteredWorkouts = selectedProgressClient ? workouts.filter(w => w.clientId === selectedProgressClient) : workouts;
+                                        return (
+                                            <select className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-green-400 focus:outline-none"
+                                                value={selectedProgressWorkout?.id || ''}
+                                                onChange={e => {
+                                                    const w = filteredWorkouts.find(w => w.id === parseInt(e.target.value));
+                                                    setSelectedProgressWorkout(w || null);
+                                                    setSelectedProgressDay(1);
+                                                    setSessionInputs({});
+                                                    setProgressView('log');
+                                                }}>
+                                                <option value="">📋 Scegli una scheda...</option>
+                                                {filteredWorkouts.map(w => <option key={w.id} value={w.id}>{w.workoutName} ({w.clientName})</option>)}
+                                            </select>
+                                        );
+                                    })()}
+                                </div>
+
+                                {!selectedProgressWorkout && (
+                                    <div className="text-center py-16 text-gray-400 bg-white rounded-2xl shadow-sm">
+                                        <TrendingUp className="w-14 h-14 mx-auto mb-3 opacity-30"/>
+                                        <p className="font-semibold">Seleziona una scheda</p>
+                                        <p className="text-sm mt-1">Registra sessioni e vedi i grafici</p>
+                                    </div>
+                                )}
+
+                                {selectedProgressWorkout && (() => {
+                                    const activeDays = [1,2,3,4,5].filter(d => (selectedProgressWorkout.days[d]||[]).length > 0);
+                                    const exercises = selectedProgressWorkout.days[selectedProgressDay] || [];
+                                    const daySessions = getSessionsForDay(selectedProgressWorkout.id, selectedProgressDay);
+                                    return (
+                                        <div className="space-y-4">
+                                            {/* Selezione giorno */}
+                                            <div className="flex gap-2 overflow-x-auto pb-1 day-scroll">
+                                                {activeDays.map(d => (
+                                                    <button key={d} onClick={() => { setSelectedProgressDay(d); setSessionInputs({}); }}
+                                                        className={`flex-shrink-0 flex flex-col items-center justify-center w-16 h-16 rounded-xl font-semibold transition tab-btn ${selectedProgressDay === d ? 'bg-green-600 text-white shadow-md' : 'bg-white text-gray-600 shadow-sm border border-gray-100'}`}>
+                                                        <span className="text-xs">G</span>
+                                                        <span className="text-xl font-bold">{d}</span>
+                                                        <span className={`text-xs mt-0.5 ${selectedProgressDay === d ? 'text-green-200' : 'text-gray-400'}`}>{selectedProgressWorkout.days[d].length}es</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+
+                                            {/* Toggle Log / Grafici */}
+                                            <div className="flex gap-2 bg-white rounded-2xl shadow-sm p-1.5">
+                                                <button onClick={() => setProgressView('log')}
+                                                    className={`flex-1 py-2.5 rounded-xl font-semibold text-sm transition ${progressView === 'log' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-500'}`}>
+                                                    + Registra Sessione
+                                                </button>
+                                                <button onClick={() => setProgressView('chart')}
+                                                    className={`flex-1 py-2.5 rounded-xl font-semibold text-sm transition ${progressView === 'chart' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-500'}`}>
+                                                    Grafici
+                                                </button>
+                                            </div>
+
+                                            {/* ---- VISTA LOG ---- */}
+                                            {progressView === 'log' && (
+                                                <div className="space-y-3">
+                                                    <div className="bg-white rounded-2xl shadow-sm p-4 flex items-center gap-3">
+                                                        <label className="text-sm font-semibold text-gray-700 flex-shrink-0">Data:</label>
+                                                        <input type="date" value={sessionDate} onChange={e => setSessionDate(e.target.value)}
+                                                            className="flex-1 px-3 py-2.5 border border-gray-200 rounded-xl bg-gray-50 text-base focus:ring-2 focus:ring-green-400 focus:outline-none"/>
+                                                    </div>
+
+                                                    {exercises.map(ex => {
+                                                        const inp = sessionInputs[ex.id] || { sets: ex.sets || '', reps: '', setWeights: [] };
+                                                        const numSets = parseInt(inp.sets) || 0;
+                                                        const setWeights = (inp.setWeights && inp.setWeights.length === numSets)
+                                                            ? inp.setWeights
+                                                            : Array.from({ length: numSets }, (_, i) => (inp.setWeights && inp.setWeights[i] !== undefined) ? inp.setWeights[i] : '');
+                                                        const previewReps = parseInt(inp.reps) || 0;
+                                                        let previewTonn = null;
+                                                        if (numSets > 0 && previewReps > 0) {
+                                                            let total = 0; let allOk = true;
+                                                            for (let i = 0; i < numSets; i++) {
+                                                                const kg = parseFloat(setWeights[i]);
+                                                                if (!kg) { allOk = false; break; }
+                                                                total += kg * previewReps;
+                                                            }
+                                                            if (allOk) previewTonn = Math.round(total * 10) / 10;
+                                                        }
+                                                        const updateInp = (patch) => setSessionInputs(prev => {
+                                                            const cur = prev[ex.id] || { sets: ex.sets || '', reps: '', setWeights: [] };
+                                                            const upd = { ...cur, ...patch };
+                                                            const n = parseInt(upd.sets) || 0;
+                                                            const oldW = upd.setWeights || [];
+                                                            upd.setWeights = Array.from({ length: n }, (_, i) => oldW[i] !== undefined ? oldW[i] : '');
+                                                            return { ...prev, [ex.id]: upd };
+                                                        });
+                                                        return (
+                                                            <div key={ex.id} className="bg-white rounded-2xl shadow-sm p-4">
+                                                                <div className="flex items-start justify-between mb-3">
+                                                                    <div className="flex-1">
+                                                                        <p className="font-bold text-gray-800">{ex.name}</p>
+                                                                        <div className="flex gap-2 mt-1 flex-wrap">
+                                                                            {ex.reps && <span className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">Target: {ex.sets ? ex.sets+'×' : ''}{ex.reps}</span>}
+                                                                            {ex.weight && <span className="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full">Scheda: {ex.weight}</span>}
+                                                                        </div>
+                                                                    </div>
+                                                                    {previewTonn !== null && (
+                                                                        <div className="text-right ml-3 flex-shrink-0">
+                                                                            <div className="text-xs text-gray-400">Tonn.</div>
+                                                                            <div className="text-xl font-bold text-green-600">{previewTonn}</div>
+                                                                            <div className="text-xs text-gray-400">kg</div>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                                {/* Serie + Reps */}
+                                                                <div className="grid grid-cols-2 gap-2 mb-3">
+                                                                    <div>
+                                                                        <label className="text-xs text-gray-500 mb-1 block text-center font-medium">Serie</label>
+                                                                        <input type="number" min="1" max="20" placeholder={ex.sets || '4'} value={inp.sets}
+                                                                            onChange={e => updateInp({ sets: e.target.value })}
+                                                                            className="w-full px-2 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base text-center focus:ring-2 focus:ring-green-400 focus:outline-none"/>
+                                                                    </div>
+                                                                    <div>
+                                                                        <label className="text-xs text-gray-500 mb-1 block text-center font-medium">Reps</label>
+                                                                        <input type="number" placeholder="12" value={inp.reps}
+                                                                            onChange={e => updateInp({ reps: e.target.value })}
+                                                                            className="w-full px-2 py-3 border border-gray-200 rounded-xl bg-gray-50 text-base text-center focus:ring-2 focus:ring-green-400 focus:outline-none"/>
+                                                                    </div>
+                                                                </div>
+                                                                {/* Pesi per serie */}
+                                                                {numSets > 0 && (
+                                                                    <div>
+                                                                        <label className="text-xs text-gray-500 mb-2 block font-medium">
+                                                                            Kg per serie {numSets > 1 && <span className="text-gray-400">— varia il carico serie per serie</span>}
+                                                                        </label>
+                                                                        <div className="flex flex-wrap gap-2">
+                                                                            {Array.from({ length: numSets }).map((_, i) => (
+                                                                                <div key={i} className="flex flex-col items-center">
+                                                                                    <span className="text-xs text-gray-400 mb-1">S{i+1}</span>
+                                                                                    <input type="number" step="0.5" min="0" placeholder="kg"
+                                                                                        value={setWeights[i] || ''}
+                                                                                        onChange={e => {
+                                                                                            const newW = [...setWeights];
+                                                                                            newW[i] = e.target.value;
+                                                                                            setSessionInputs(prev => ({ ...prev, [ex.id]: { ...inp, setWeights: newW } }));
+                                                                                        }}
+                                                                                        className="w-16 px-1 py-2.5 border border-blue-200 rounded-xl text-base text-center focus:ring-2 focus:ring-blue-400 focus:outline-none bg-blue-50"/>
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                        {numSets > 1 && setWeights[0] && (
+                                                                            <button type="button"
+                                                                                onClick={() => {
+                                                                                    const filled = Array(numSets).fill(setWeights[0]);
+                                                                                    setSessionInputs(prev => ({ ...prev, [ex.id]: { ...inp, setWeights: filled } }));
+                                                                                }}
+                                                                                className="mt-2 text-xs text-blue-600 underline">
+                                                                                Copia S1 → tutte le serie
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+                                                                {numSets === 0 && <p className="text-xs text-gray-400 italic">Inserisci il numero di serie per i campi peso</p>}
+                                                            </div>
+                                                        );
+                                                    })}
+
+                                                    <button onClick={saveSession}
+                                                        className="w-full py-4 bg-green-600 text-white rounded-2xl font-bold text-base flex items-center justify-center gap-2 active:bg-green-700 shadow-sm">
+                                                        <Save className="w-5 h-5"/>Salva Sessione del {new Date(sessionDate).toLocaleDateString('it-IT')}
+                                                    </button>
+
+                                                    {daySessions.length > 0 && (
+                                                        <div className="bg-white rounded-2xl shadow-sm p-4">
+                                                            <h3 className="font-bold text-gray-700 mb-3 text-sm">Sessioni registrate — G{selectedProgressDay}</h3>
+                                                            <div className="space-y-3">
+                                                                {[...daySessions].reverse().map(s => {
+                                                                    const isEditing = editingSessionId === s.id;
+                                                                    return (
+                                                                        <div key={s.id} className={`border rounded-xl p-3 transition ${isEditing ? 'border-yellow-300 bg-yellow-50' : 'border-gray-100 bg-gray-50'}`}>
+                                                                            {/* Header */}
+                                                                            <div className="flex items-center justify-between mb-2">
+                                                                                {isEditing ? (
+                                                                                    <input type="date" value={editingSessionDate}
+                                                                                        onChange={e => setEditingSessionDate(e.target.value)}
+                                                                                        className="px-3 py-1.5 border border-yellow-400 rounded-xl text-sm font-semibold text-yellow-800 bg-white focus:ring-2 focus:ring-yellow-400 focus:outline-none"/>
+                                                                                ) : (
+                                                                                    <span className="font-semibold text-green-700 text-sm">{new Date(s.date).toLocaleDateString('it-IT', {weekday:'short', day:'numeric', month:'short'})}</span>
+                                                                                )}
+                                                                                <div className="flex gap-1">
+                                                                                    {!isEditing && (
+                                                                                        <button onClick={() => startEditSession(s)} className="text-yellow-500 p-1.5 active:text-yellow-700 bg-yellow-50 rounded-lg" title="Modifica">
+                                                                                            <Edit className="w-4 h-4"/>
+                                                                                        </button>
+                                                                                    )}
+                                                                                    <button onClick={() => deleteSession(s.id)} className="text-red-400 p-1.5 active:text-red-600 bg-red-50 rounded-lg">
+                                                                                        <Trash2 className="w-4 h-4"/>
+                                                                                    </button>
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {/* VISUALIZZAZIONE */}
+                                                                            {!isEditing && (
+                                                                                <div className="grid grid-cols-2 gap-1.5">
+                                                                                    {exercises.map(ex => {
+                                                                                        const entry = s.entries[ex.id];
+                                                                                        if (!entry || (!entry.weight && !entry.reps && !(entry.setWeights && entry.setWeights.some(w => w !== '')))) return null;
+                                                                                        const calc = calcEntryTonnage(entry, ex.sets);
+                                                                                        const hasPerSet = entry.setWeights && entry.setWeights.some(w => w !== '');
+                                                                                        return (
+                                                                                            <div key={ex.id} className="bg-white rounded-lg p-2 text-xs border border-gray-100">
+                                                                                                <p className="font-semibold text-gray-700 truncate mb-1">{ex.name}</p>
+                                                                                                <div className="flex flex-wrap gap-1">
+                                                                                                    {entry.reps && <span className="bg-orange-50 text-orange-600 px-1.5 py-0.5 rounded">{entry.reps}r</span>}
+                                                                                                    {calc.tonnage && <span className="bg-green-50 text-green-700 font-bold px-1.5 py-0.5 rounded">{calc.tonnage}t</span>}
+                                                                                                </div>
+                                                                                                {hasPerSet && (
+                                                                                                    <div className="flex flex-wrap gap-1 mt-1">
+                                                                                                        {entry.setWeights.map((w, i) => w !== '' && <span key={i} className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded">S{i+1}:{w}kg</span>)}
+                                                                                                    </div>
+                                                                                                )}
+                                                                                                {!hasPerSet && entry.weight && (
+                                                                                                    <div className="flex flex-wrap gap-1 mt-1">
+                                                                                                        {entry.sets && <span className="bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{entry.sets}s</span>}
+                                                                                                        <span className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded">{entry.weight}kg</span>
+                                                                                                    </div>
+                                                                                                )}
+                                                                                            </div>
+                                                                                        );
+                                                                                    })}
+                                                                                </div>
+                                                                            )}
+
+                                                                            {/* MODIFICA INLINE */}
+                                                                            {isEditing && (
+                                                                                <div>
+                                                                                    <p className="text-xs text-yellow-700 font-semibold mb-3">✏️ Modifica sessione</p>
+                                                                                    <div className="space-y-3 mb-3">
+                                                                                        {exercises.map(ex => {
+                                                                                            const inp = editingSessionInputs[ex.id] || { sets: ex.sets || '', reps: '', setWeights: [] };
+                                                                                            const numSets = parseInt(inp.sets) || 0;
+                                                                                            const setWeights = (inp.setWeights && inp.setWeights.length === numSets)
+                                                                                                ? inp.setWeights
+                                                                                                : Array.from({ length: numSets }, (_, i) => (inp.setWeights && inp.setWeights[i] !== undefined) ? inp.setWeights[i] : '');
+                                                                                            const previewReps = parseInt(inp.reps) || 0;
+                                                                                            let previewTonn = null;
+                                                                                            if (numSets > 0 && previewReps > 0) {
+                                                                                                let total = 0; let ok = true;
+                                                                                                for (let i = 0; i < numSets; i++) {
+                                                                                                    const kg = parseFloat(setWeights[i]);
+                                                                                                    if (!kg) { ok = false; break; }
+                                                                                                    total += kg * previewReps;
+                                                                                                }
+                                                                                                if (ok) previewTonn = Math.round(total * 10) / 10;
+                                                                                            }
+                                                                                            const updateEditInp = (patch) => setEditingSessionInputs(prev => {
+                                                                                                const cur = prev[ex.id] || { sets: ex.sets || '', reps: '', setWeights: [] };
+                                                                                                const upd = { ...cur, ...patch };
+                                                                                                const n = parseInt(upd.sets) || 0;
+                                                                                                const oldW = upd.setWeights || [];
+                                                                                                upd.setWeights = Array.from({ length: n }, (_, i) => oldW[i] !== undefined ? oldW[i] : '');
+                                                                                                return { ...prev, [ex.id]: upd };
+                                                                                            });
+                                                                                            return (
+                                                                                                <div key={ex.id} className="bg-white border border-yellow-200 rounded-xl p-3">
+                                                                                                    <div className="flex items-center justify-between mb-2">
+                                                                                                        <p className="font-semibold text-gray-800 text-sm">{ex.name}</p>
+                                                                                                        {previewTonn !== null && <span className="text-sm font-bold text-green-600">{previewTonn} kg</span>}
+                                                                                                    </div>
+                                                                                                    <div className="grid grid-cols-2 gap-2 mb-2">
+                                                                                                        <div>
+                                                                                                            <label className="text-xs text-gray-500 mb-1 block text-center">Serie</label>
+                                                                                                            <input type="number" min="1" max="20" value={inp.sets}
+                                                                                                                onChange={e => updateEditInp({ sets: e.target.value })}
+                                                                                                                className="w-full px-2 py-2.5 border border-gray-200 rounded-xl bg-gray-50 text-base text-center focus:ring-2 focus:ring-yellow-400 focus:outline-none"/>
+                                                                                                        </div>
+                                                                                                        <div>
+                                                                                                            <label className="text-xs text-gray-500 mb-1 block text-center">Reps</label>
+                                                                                                            <input type="number" value={inp.reps}
+                                                                                                                onChange={e => updateEditInp({ reps: e.target.value })}
+                                                                                                                className="w-full px-2 py-2.5 border border-gray-200 rounded-xl bg-gray-50 text-base text-center focus:ring-2 focus:ring-yellow-400 focus:outline-none"/>
+                                                                                                        </div>
+                                                                                                    </div>
+                                                                                                    {numSets > 0 && (
+                                                                                                        <div>
+                                                                                                            <label className="text-xs text-gray-500 mb-1 block">Kg per serie</label>
+                                                                                                            <div className="flex flex-wrap gap-2">
+                                                                                                                {Array.from({ length: numSets }).map((_, i) => (
+                                                                                                                    <div key={i} className="flex flex-col items-center">
+                                                                                                                        <span className="text-xs text-gray-400 mb-0.5">S{i+1}</span>
+                                                                                                                        <input type="number" step="0.5" min="0" placeholder="kg"
+                                                                                                                            value={setWeights[i] || ''}
+                                                                                                                            onChange={e => {
+                                                                                                                                const newW = [...setWeights];
+                                                                                                                                newW[i] = e.target.value;
+                                                                                                                                setEditingSessionInputs(prev => ({ ...prev, [ex.id]: { ...inp, setWeights: newW } }));
+                                                                                                                            }}
+                                                                                                                            className="w-14 px-1 py-2 border border-yellow-300 rounded-xl text-base text-center focus:ring-2 focus:ring-yellow-400 focus:outline-none bg-yellow-50"/>
+                                                                                                                    </div>
+                                                                                                                ))}
+                                                                                                            </div>
+                                                                                                            {numSets > 1 && setWeights[0] && (
+                                                                                                                <button type="button"
+                                                                                                                    onClick={() => {
+                                                                                                                        const filled = Array(numSets).fill(setWeights[0]);
+                                                                                                                        setEditingSessionInputs(prev => ({ ...prev, [ex.id]: { ...inp, setWeights: filled } }));
+                                                                                                                    }}
+                                                                                                                    className="mt-1.5 text-xs text-yellow-700 underline">Copia S1 → tutte</button>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                    )}
+                                                                                                </div>
+                                                                                            );
+                                                                                        })}
+                                                                                    </div>
+                                                                                    <div className="flex gap-2">
+                                                                                        <button onClick={() => saveEditSession(s)}
+                                                                                            className="flex-1 py-3 bg-yellow-500 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-1 active:bg-yellow-600">
+                                                                                            <Save className="w-4 h-4"/>Salva
+                                                                                        </button>
+                                                                                        <button onClick={cancelEditSession}
+                                                                                            className="px-4 py-3 bg-gray-200 text-gray-700 rounded-xl font-bold text-sm flex items-center gap-1 active:bg-gray-300">
+                                                                                            <X className="w-4 h-4"/>Annulla
+                                                                                        </button>
+                                                                                    </div>
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {/* ---- VISTA GRAFICI ---- */}
+                                            {progressView === 'chart' && (() => {
+                                                const clientId = selectedProgressWorkout.clientId;
+                                                const chartsToShow = exercises.map(ex => ({
+                                                    ex,
+                                                    chartData: clientId
+                                                        ? getChartDataAllWorkouts(clientId, ex.name, ex)
+                                                        : getChartData(selectedProgressWorkout.id, selectedProgressDay, ex.id, ex)
+                                                })).filter(({ chartData }) => chartData.length > 0);
+
+                                                if (chartsToShow.length === 0) return (
+                                                    <div className="text-center py-14 text-gray-400 bg-white rounded-2xl shadow-sm">
+                                                        <TrendingUp className="w-14 h-14 mx-auto mb-3 opacity-30 text-green-500"/>
+                                                        <p className="font-semibold">Nessun dato registrato</p>
+                                                        <p className="text-sm mt-1">Registra almeno una sessione</p>
+                                                    </div>
+                                                );
+
+                                                return (
+                                                    <div className="space-y-4">
+                                                        {clientId && (
+                                                            <div className="px-4 py-3 bg-blue-50 border border-blue-100 rounded-2xl text-sm text-blue-700 flex items-start gap-2">
+                                                                <TrendingUp className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                                                                <span>Dati da <strong>tutte le schede</strong> del cliente — inclusi mesi precedenti.</span>
+                                                            </div>
+                                                        )}
+                                                        {chartsToShow.map(({ ex, chartData }) => (
+                                                            <div key={ex.id} className="bg-white rounded-2xl shadow-sm p-4">
+                                                                <h4 className="font-bold text-gray-800 mb-3 text-sm">{ex.name}</h4>
+                                                                <MiniChart data={chartData} label=""/>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                );
+                                            })()}
+                                        </div>
+                                    );
+                                })()}
+                            </div>
+                        )}
+
+                        {activeTab === 'templates' && (
+                            <div className="p-4 space-y-4">
+                                <div className="bg-purple-50 border border-purple-100 rounded-2xl p-4">
+                                    <h2 className="font-bold text-purple-800 mb-1">📁 Template Riutilizzabili</h2>
+                                    <p className="text-xs text-purple-600">Crea una scheda → salvala come template → riusala per altri clienti</p>
+                                </div>
+
+                                {templates.length === 0 ? (
+                                    <div className="text-center py-16 text-gray-400 bg-white rounded-2xl shadow-sm">
+                                        <Save className="w-14 h-14 mx-auto mb-3 opacity-30"/>
+                                        <p className="font-semibold">Nessun template</p>
+                                        <p className="text-sm mt-1">Salva una scheda come template!</p>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        {templates.map((template, i) => {
+                                            const totalEx = Object.values(template.days).reduce((t,d) => t+d.length,0);
+                                            const activeDays = Object.entries(template.days).filter(([k,e]) => e.length>0).length;
+                                            return (
+                                                <div key={template.id} className="bg-white rounded-2xl shadow-sm p-4 border-l-4 border-purple-400">
+                                                    <div className="flex items-start justify-between mb-3">
+                                                        <div className="flex-1">
+                                                            <h3 className="font-bold text-gray-800">{template.workoutName}</h3>
+                                                            <p className="text-xs text-gray-500 mt-0.5">{activeDays} giorni · {totalEx} esercizi{template.goal ? ` · ${template.goal}` : ''}</p>
+                                                            <p className="text-xs text-gray-400 mt-1">{new Date(template.createdAt).toLocaleDateString('it-IT')}</p>
+                                                        </div>
+                                                        <div className="flex gap-1">
+                                                            <button onClick={() => moveTemplateUp(i)} className="p-2 text-blue-500 rounded-xl active:bg-blue-50"><ChevronUp className="w-4 h-4"/></button>
+                                                            <button onClick={() => moveTemplateDown(i)} className="p-2 text-blue-500 rounded-xl active:bg-blue-50"><ChevronDown className="w-4 h-4"/></button>
+                                                            <button onClick={() => deleteTemplate(template.id)} className="p-2 text-red-500 rounded-xl active:bg-red-50"><Trash2 className="w-4 h-4"/></button>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex gap-1.5 mb-3">
+                                                        {[1,2,3,4,5].map(d => template.days[d].length > 0 && (
+                                                            <span key={d} className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded-lg text-xs font-semibold">G{d}:{template.days[d].length}</span>
+                                                        ))}
+                                                    </div>
+                                                    <button onClick={() => {loadTemplate(template);setActiveTab('workouts');}}
+                                                        className="w-full py-3 bg-purple-600 text-white rounded-xl font-bold text-sm active:bg-purple-700">
+                                                        Usa questo Template
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {activeTab === 'database' && (
+                            <div className="p-4 space-y-4">
+                                {/* Statistiche */}
+                                <div className="grid grid-cols-2 gap-3">
+                                    {[
+                                        {val: clients.length, label: 'Clienti', color: 'text-blue-600', bg: 'bg-blue-50'},
+                                        {val: workouts.length, label: 'Schede', color: 'text-green-600', bg: 'bg-green-50'},
+                                        {val: templates.length, label: 'Template', color: 'text-purple-600', bg: 'bg-purple-50'},
+                                        {val: sessions.length, label: 'Sessioni', color: 'text-orange-500', bg: 'bg-orange-50'},
+                                    ].map(s => (
+                                        <div key={s.label} className={`${s.bg} rounded-2xl p-4 text-center`}>
+                                            <p className={`text-3xl font-bold ${s.color}`}>{s.val}</p>
+                                            <p className="text-xs text-gray-600 mt-1">{s.label}</p>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <div className="bg-white rounded-2xl shadow-sm p-4">
+                                    <p className="text-xs text-green-700 font-medium mb-1">✅ {db ? 'IndexedDB attivo — spazio illimitato' : 'LocalStorage (fallback)'}</p>
+                                    {Object.keys(exerciseLibrary).length > 0 && (
+                                        <p className="text-xs text-orange-600">📚 Libreria: {Object.values(exerciseLibrary).reduce((t,v)=>t+v.length,0)} esercizi caricati</p>
+                                    )}
+                                </div>
+
+                                <div className="bg-green-50 border border-green-100 rounded-2xl p-4 space-y-2">
+                                    <h3 className="font-bold text-green-800 text-sm">💾 Backup Dati</h3>
+                                    <p className="text-xs text-green-700">Esporta tutti i dati in JSON. Conservalo al sicuro!</p>
+                                    <button onClick={exportData}
+                                        className="w-full py-3.5 bg-green-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 active:bg-green-700">
+                                        <Download className="w-5 h-5"/>Esporta Database
+                                    </button>
+                                </div>
+
+                                <div className="bg-yellow-50 border border-yellow-100 rounded-2xl p-4 space-y-2">
+                                    <h3 className="font-bold text-yellow-800 text-sm">📥 Ripristina Dati</h3>
+                                    <p className="text-xs text-yellow-700">Importa un backup. I dati attuali verranno sovrascritti!</p>
+                                    <label className="w-full py-3.5 bg-yellow-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 active:bg-yellow-700 cursor-pointer">
+                                        <Upload className="w-5 h-5"/>Importa Database
+                                        <input type="file" accept=".json" onChange={importData} className="hidden"/>
+                                    </label>
+                                </div>
+
+                                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                                    <h3 className="font-bold text-gray-700 text-sm mb-2">ℹ️ Informazioni</h3>
+                                    <ul className="text-xs text-gray-600 space-y-1">
+                                        <li>• Dati salvati nel browser (IndexedDB)</li>
+                                        <li>• Funziona completamente offline</li>
+                                        <li>• Nessun server esterno</li>
+                                        <li>• Fai backup regolari per sicurezza!</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        )}
+
+                    </div>{/* fine scroll area */}
+
+                    {/* ===== BOTTOM NAVIGATION ===== */}
+                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg no-print bottom-nav z-50">
+                        <div className="flex">
+                            {[
+                                { id: 'workouts', icon: <FileText className="w-5 h-5"/>, label: 'Scheda' },
+                                { id: 'clients', icon: <Users className="w-5 h-5"/>, label: `Clienti` },
+                                { id: 'progress', icon: <TrendingUp className="w-5 h-5"/>, label: 'Progressi' },
+                                { id: 'templates', icon: <Save className="w-5 h-5"/>, label: 'Template' },
+                                { id: 'database', icon: <Database className="w-5 h-5"/>, label: 'DB' },
+                            ].map(tab => (
+                                <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+                                    className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 tab-btn transition ${activeTab === tab.id ? 'text-blue-600' : 'text-gray-400'}`}>
+                                    {tab.icon}
+                                    <span className="text-xs font-medium">{tab.label}</span>
+                                    {activeTab === tab.id && <span className="w-4 h-0.5 bg-blue-600 rounded-full mt-0.5"></span>}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                </div>
+            );
+        }
+
+        ReactDOM.render(<WorkoutPlanner />, document.getElementById('root'));
+    </script>
+
+    <!-- Registrazione Service Worker per PWA (cache offline) -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('sw.js')
+                    .then(reg => console.log('Service Worker registrato:', reg.scope))
+                    .catch(err => console.log('Service Worker errore:', err));
+            });
+        }
+    </script>
+</body>
+</html>
